@@ -22,6 +22,7 @@ class FaceMatchResult {
 class OfflineFaceService {
   OrtSession? _session;
   String _loadedModelPath = '';
+
   static Uint8List? normalizeDbImageBytes(dynamic rawVal) {
     if (rawVal == null) return null;
     Uint8List? bytes;
@@ -65,7 +66,7 @@ class OfflineFaceService {
     return sliced;
   }
 
-    static Future<String?> locateFaceDataDir(String dbPath, String savedDir) async {
+  static Future<String?> locateFaceDataDir(String dbPath, String savedDir) async {
     Future<bool> isValidDir(String d) async {
       if (d.isEmpty) return false;
       return await File('$d/faces.index').exists() && await File('$d/faces_ids.npy').exists();
@@ -103,7 +104,6 @@ class OfflineFaceService {
       } catch (_) {}
     }
     return null;
-  }
   }
 
   Future<void> _ensureModelLoaded(String dirPath) async {
@@ -176,6 +176,7 @@ class OfflineFaceService {
     }
     return vec;
   }
+
   Future<List<DetectedFaceItem>> detectAndExtractFaces(String imagePath, String faceDataDir) async {
     await _ensureModelLoaded(faceDataDir);
     final rawBytes = await File(imagePath).readAsBytes();
