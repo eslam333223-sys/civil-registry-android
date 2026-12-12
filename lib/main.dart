@@ -217,29 +217,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<String?> _scanStorageForFile(String targetFileName) async {
+    final roots = <Directory>[
+      Directory('/storage/emulated/0'),
+    ];
+    try {
+      final storageDir = Directory('/storage');
+      if (await storageDir.exists()) {
+        await for (final entity in storageDir.list()) {
+          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
+            roots.add(entity);
+          }
+        }
+      }
+    } catch (_) {}
+
+    for (final root in roots) {
+      if (!await root.exists()) continue;
+      final direct = File('${root.path}/$targetFileName');
+      if (await direct.exists()) return direct.path;
+
+      try {
+        await for (final sub in root.list()) {
+          if (sub is Directory) {
+            final name = sub.path.split('/').last;
+            if (name.startsWith('.') || name == 'Android') continue;
+            final f1 = File('${sub.path}/$targetFileName');
+            if (await f1.exists()) return f1.path;
+            try {
+              await for (final sub2 in sub.list()) {
+                if (sub2 is Directory) {
+                  final f2 = File('${sub2.path}/$targetFileName');
+                  if (await f2.exists()) return f2.path;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<void> _autoConnectDb() async {
     await _requestStoragePermissions();
     String savedPath = (widget.cfg.data['db_path'] ?? '').toString();
     if (savedPath.isEmpty || !await File(savedPath).exists()) {
-      const candidates = [
-        '/storage/emulated/0/Download/aids.db',
-        '/storage/emulated/0/Documents/aids.db',
-        '/storage/emulated/0/وطن السجل المدني/aids.db',
-        '/storage/emulated/0/وطن/aids.db',
-        '/storage/emulated/0/aids.db',
-      ];
-      for (final p in candidates) {
-        if (await File(p).exists()) {
-          savedPath = p;
-          widget.cfg.data['db_path'] = p;
-          await widget.cfg.save();
-          break;
-        }
+      final found = await _scanStorageForFile('aids.db');
+      if (found != null) {
+        savedPath = found;
+        widget.cfg.data['db_path'] = found;
+        await widget.cfg.save();
       }
     }
     if (savedPath.isNotEmpty && await File(savedPath).exists()) {
       await _openDbFile(savedPath, logEntry: true);
     }
+  }
   }
 
   Future<void> _openDbFile(String path, {bool logEntry = true}) async {
