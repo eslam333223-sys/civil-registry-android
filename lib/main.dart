@@ -274,7 +274,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _openDbFile(savedPath, logEntry: true);
     }
   }
-  }
 
   Future<void> _openDbFile(String path, {bool logEntry = true}) async {
     try {
