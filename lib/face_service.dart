@@ -24,6 +24,17 @@ class OfflineFaceService {
   OrtSession? _session;
   String _loadedModelPath = '';
 
+  static Uint8List? _tryHexToBytes(String s) {
+    final clean = s.replaceAll(RegExp(r'\s+'), '');
+    if (clean.length < 64 || clean.length % 2 != 0) return null;
+    if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(clean)) return null;
+    final out = Uint8List(clean.length ~/ 2);
+    for (int i = 0; i < out.length; i++) {
+      out[i] = int.parse(clean.substring(i * 2, i * 2 + 2), radix: 16);
+    }
+    return out;
+  }
+
   static Uint8List? normalizeDbImageBytes(dynamic rawVal) {
     if (rawVal == null) return null;
     Uint8List? bytes;
@@ -32,17 +43,22 @@ class OfflineFaceService {
     } else if (rawVal is List<int>) {
       bytes = Uint8List.fromList(rawVal);
     } else if (rawVal is String && rawVal.isNotEmpty) {
-      try {
-        bytes = base64Decode(rawVal);
-      } catch (_) {
-        bytes = Uint8List.fromList(latin1.encode(rawVal));
+      final trimmed = rawVal.trim();
+      bytes = _tryHexToBytes(trimmed);
+      if (bytes == null) {
+        try {
+          bytes = base64Decode(trimmed);
+        } catch (_) {
+          bytes = Uint8List.fromList(latin1.encode(trimmed));
+        }
       }
     }
     if (bytes == null || bytes.length < 32) return null;
 
     int startIdx = 0;
-    for (int i = 0; i < math.min(bytes.length - 4, 256); i++) {
-      if (bytes[i] == 0xFF && bytes[i + 1] == 0xD8) {
+    final scanLimit = math.min(bytes.length - 8, 4096);
+    for (int i = 0; i < scanLimit; i++) {
+      if (bytes[i] == 0xFF && bytes[i + 1] == 0xD8 && bytes[i + 2] == 0xFF) {
         startIdx = i;
         break;
       }
@@ -50,8 +66,35 @@ class OfflineFaceService {
         startIdx = i;
         break;
       }
+      if (bytes[i] == 0x52 && bytes[i + 1] == 0x49 && bytes[i + 2] == 0x46 && bytes[i + 3] == 0x46 &&
+          bytes[i + 8] == 0x57 && bytes[i + 9] == 0x45 && bytes[i + 10] == 0x42 && bytes[i + 11] == 0x50) {
+        startIdx = i;
+        break;
+      }
+      if (bytes[i] == 0x42 && bytes[i + 1] == 0x4D && bytes[i + 6] == 0x00 && bytes[i + 7] == 0x00) {
+        startIdx = i;
+        break;
+      }
     }
-    final sliced = startIdx > 0 ? bytes.sublist(startIdx) : bytes;
+
+    final sliced = Uint8List.fromList(startIdx > 0 ? bytes.sublist(startIdx) : bytes);
+    if (sliced.length < 18) return null;
+
+    if (sliced[0] == 0xFF &&
+        sliced[1] == 0xD8 &&
+        sliced[2] == 0xFF &&
+        sliced[3] == 0xE0 &&
+        sliced[6] == 0x4A &&
+        sliced[7] == 0x46 &&
+        sliced[8] == 0x49 &&
+        sliced[9] == 0x46) {
+      if (sliced[14] == 0 && sliced[15] == 0) {
+        sliced[15] = 1;
+      }
+      if (sliced[16] == 0 && sliced[17] == 0) {
+        sliced[17] = 1;
+      }
+    }
 
     if ((sliced[0] == 0xFF && sliced[1] == 0xD8) ||
         (sliced[0] == 0x89 && sliced[1] == 0x50 && sliced[2] == 0x4E && sliced[3] == 0x47)) {
