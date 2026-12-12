@@ -877,12 +877,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           child: const Text('فتح'),
                         )
                       : null,
-                ),
               );
             }),
           ],
         ),
       ),
+    );
+  }
+
   Future<void> _showPersonDetails(Map<String, dynamic> r) async {
     final uid = (r['id'] ?? '').toString();
     final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
