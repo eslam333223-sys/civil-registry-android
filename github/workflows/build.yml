@@ -1,0 +1,47 @@
+name: Build Civil Registry APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.0'
+          channel: 'stable'
+      - name: Create Flutter Android Structure
+        run: |
+          flutter create --platforms=android --org com.abdelal.civilregistry .
+      - name: Configure Android Permissions & Security
+        run: |
+          python3 -c '
+          manifest = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest, "r", encoding="utf-8") as f:
+              txt = f.read()
+          perms = """    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+          """
+          if "MANAGE_EXTERNAL_STORAGE" not in txt:
+              txt = txt.replace("<application", perms + "\n    <application")
+          if "requestLegacyExternalStorage" not in txt:
+              txt = txt.replace("<application", "<application android:requestLegacyExternalStorage=\"true\"")
+          txt = txt.replace("android:label=\"civil_registry_app\"", "android:label=\"استعلام سجل مدني\"")
+          with open(manifest, "w", encoding="utf-8") as f:
+              f.write(txt)
+          '
+      - name: Get Dependencies & Build APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: civil-registry-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
