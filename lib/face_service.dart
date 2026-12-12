@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
@@ -223,29 +224,33 @@ class OfflineFaceService {
     return items;
   }
 
-  static double _halfToFloat(int h) {
-    final s = (h >> 15) & 0x0001;
-    final e = (h >> 10) & 0x001F;
-    final f = h & 0x03FF;
-    if (e == 0) {
-      if (f == 0) return 0.0;
-      return (s == 0 ? 1.0 : -1.0) * (f / 1024.0) * math.pow(2.0, -14);
-    } else if (e == 31) {
-      return 0.0;
+  static Float64List _buildFp16Lut() {
+    final lut = Float64List(65536);
+    for (int h = 0; h < 65536; h++) {
+      final s = (h >> 15) & 0x0001;
+      final e = (h >> 10) & 0x001F;
+      final f = h & 0x03FF;
+      if (e == 0) {
+        lut[h] = f == 0 ? 0.0 : (s == 0 ? 1.0 : -1.0) * (f / 1024.0) * 6.103515625e-5;
+      } else if (e == 31) {
+        lut[h] = 0.0;
+      } else {
+        lut[h] = (s == 0 ? 1.0 : -1.0) * (1.0 + f / 1024.0) * math.pow(2.0, e - 15);
+      }
     }
-    return (s == 0 ? 1.0 : -1.0) * (1.0 + f / 1024.0) * math.pow(2.0, e - 15);
+    return lut;
   }
 
-  Future<(List<FaceMatchResult>, int)> searchInFaissFiles({
-    required Float32List queryVec,
-    required String faceDataDir,
-    int topK = 15,
-    double minSimilarityPct = 30.0,
-  }) async {
+  static (List<FaceMatchResult>, int) _searchWorker(Map<String, dynamic> args) {
+    final queryVec = args['queryVec'] as Float32List;
+    final faceDataDir = args['faceDataDir'] as String;
+    final topK = args['topK'] as int;
+    final minSimilarityPct = args['minSimilarityPct'] as double;
+
     final idsFile = File('$faceDataDir/faces_ids.npy');
     final idxFile = File('$faceDataDir/faces.index');
 
-    final idsBytes = await idsFile.readAsBytes();
+    final idsBytes = idsFile.readAsBytesSync();
     if (idsBytes.length < 128) {
       throw Exception('ملف faces_ids.npy تالف أو فارغ.');
     }
@@ -262,7 +267,7 @@ class OfflineFaceService {
       idsList[i] = idsByteData.getInt64(i * 8, Endian.little);
     }
 
-    final idxLen = await idxFile.length();
+    final idxLen = idxFile.lengthSync();
     final isFp16 = (idxLen - totalVectors * 1024) >= 0 && (idxLen - totalVectors * 1024) < 4096;
     final vectorBytes = isFp16 ? 1024 : 2048;
     final faissHeaderSize = idxLen - (totalVectors * vectorBytes);
@@ -270,48 +275,54 @@ class OfflineFaceService {
       throw Exception('حجم ملف faces.index لا يتطابق مع عدد السجلات في faces_ids.npy.');
     }
 
+    final lut = isFp16 ? _buildFp16Lut() : Float64List(0);
+    final minDot = minSimilarityPct / 100.0;
     final topResults = <FaceMatchResult>[];
-    final raf = await idxFile.open(mode: FileMode.read);
+    final raf = idxFile.openSync(mode: FileMode.read);
+
     try {
-      await raf.setPosition(faissHeaderSize);
-      const batchVectors = 16384;
+      raf.setPositionSync(faissHeaderSize);
+      const batchVectors = 32768;
+      final buffer = Uint8List(batchVectors * vectorBytes);
       int processed = 0;
 
       while (processed < totalVectors) {
         final count = math.min(batchVectors, totalVectors - processed);
-        final chunk = await raf.read(count * vectorBytes);
+        final bytesRead = raf.readIntoSync(buffer, 0, count * vectorBytes);
+        final actualCount = bytesRead ~/ vectorBytes;
+        if (actualCount <= 0) break;
 
         if (isFp16) {
-          final u16View = chunk.buffer.asUint16List(chunk.offsetInBytes, count * 512);
-          for (int v = 0; v < count; v++) {
+          final u16View = buffer.buffer.asUint16List(0, actualCount * 512);
+          for (int v = 0; v < actualCount; v++) {
             final base = v * 512;
             double dot = 0.0;
             for (int d = 0; d < 512; d++) {
-              dot += queryVec[d] * _halfToFloat(u16View[base + d]);
+              dot += queryVec[d] * lut[u16View[base + d]];
             }
-            final pct = (dot * 100.0).clamp(0.0, 100.0);
-            if (pct >= minSimilarityPct) {
+            if (dot >= minDot) {
+              final pct = (dot * 100.0).clamp(0.0, 100.0);
               topResults.add(FaceMatchResult(uid: idsList[processed + v], similarityPct: pct));
             }
           }
         } else {
-          final floatView = chunk.buffer.asFloat32List(chunk.offsetInBytes, count * 512);
-          for (int v = 0; v < count; v++) {
+          final floatView = buffer.buffer.asFloat32List(0, actualCount * 512);
+          for (int v = 0; v < actualCount; v++) {
             final base = v * 512;
             double dot = 0.0;
             for (int d = 0; d < 512; d++) {
               dot += queryVec[d] * floatView[base + d];
             }
-            final pct = (dot * 100.0).clamp(0.0, 100.0);
-            if (pct >= minSimilarityPct) {
+            if (dot >= minDot) {
+              final pct = (dot * 100.0).clamp(0.0, 100.0);
               topResults.add(FaceMatchResult(uid: idsList[processed + v], similarityPct: pct));
             }
           }
         }
-        processed += count;
+        processed += actualCount;
       }
     } finally {
-      await raf.close();
+      raf.closeSync();
     }
 
     topResults.sort((a, b) => b.similarityPct.compareTo(a.similarityPct));
@@ -329,5 +340,19 @@ class OfflineFaceService {
     }
 
     return (unique, totalVectors);
+  }
+
+  Future<(List<FaceMatchResult>, int)> searchInFaissFiles({
+    required Float32List queryVec,
+    required String faceDataDir,
+    int topK = 15,
+    double minSimilarityPct = 30.0,
+  }) async {
+    return await Isolate.run(() => _searchWorker({
+      'queryVec': queryVec,
+      'faceDataDir': faceDataDir,
+      'topK': topK,
+      'minSimilarityPct': minSimilarityPct,
+    }));
   }
 }
