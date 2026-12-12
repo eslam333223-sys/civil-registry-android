@@ -16,7 +16,7 @@ jobs:
           channel: 'stable'
       - name: Create Flutter Android Structure
         run: |
-          flutter create --platforms=android --org com.abdelal.civilregistry .
+          flutter create --platforms=android --project-name civil_registry_app --org com.abdelal.civilregistry .
       - name: Configure Android Permissions & Security
         run: |
           python3 -c '
