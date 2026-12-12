@@ -642,6 +642,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx, faces), child: const Text('بحث الكل'))],
+          ),
+        );
+        if (pickRes == null) return;
+        chosen = pickRes;
+      }
+
+      final allMatches = <(DetectedFaceItem, List<FaceMatchResult>)>[];
+      int totalIndexed = 0;
+      for (final f in chosen) {
+        final (matches, tot) = await _faceService.searchInFaissFiles(queryVec: f.embedding, faceDataDir: faceDir, topK: chosen.length == 1 ? 15 : 5);
+        totalIndexed = tot;
+        allMatches.add((f, matches));
+      }
+
+      final foundCnt = allMatches.fold<int>(0, (s, e) => s + e.$2.length);
+      await _recordActivity('بحث بالصورة (وجه)', 'هاتف أندرويد | وجوه: ${chosen.length}', foundCnt);
+      if (!mounted) return;
+      if (foundCnt == 0) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مطابقات فوق 30%.')));
+        return;
+      }
+      await _showFaceMatchesSheet(allMatches, totalIndexed);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ التعرف على الوجه: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
   Future<void> _showFaceMatchesSheet(List<(DetectedFaceItem, List<FaceMatchResult>)> allMatches, int totalIndexed) async {
     final canPhoto = perms['view_photo'] == true;
     final enriched = <Map<String, dynamic>>[];
