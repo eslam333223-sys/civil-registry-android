@@ -28,7 +28,11 @@ class CivilRegistryAndroidApp extends StatelessWidget {
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: const Color(0xFF0F172A),
         primaryColor: const Color(0xFF38BDF8),
-        appBarTheme: const AppBarTheme(backgroundColor: Color(0xFF0F172A), elevation: 2, centerTitle: true),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF0F172A),
+          elevation: 2,
+          centerTitle: true,
+        ),
       ),
       builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
       home: const LicenseGatePage(child: LoginScreen()),
@@ -70,7 +74,11 @@ class _LoginScreenState extends State<LoginScreen> {
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => HomeScreen(cfg: _cfg, username: u, userInfo: Map<String, dynamic>.from(users[u])),
+          builder: (_) => HomeScreen(
+            cfg: _cfg,
+            username: u,
+            userInfo: Map<String, dynamic>.from(users[u]),
+          ),
         ),
       );
     } else {
@@ -89,26 +97,62 @@ class _LoginScreenState extends State<LoginScreen> {
             children: [
               const Icon(Icons.verified_user, size: 68, color: Color(0xFF38BDF8)),
               const SizedBox(height: 10),
-              const Text('نظام الاستعلام والمطابقة - السجل المدني', textAlign: TextAlign.center, style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+              const Text(
+                'نظام الاستعلام والمطابقة - السجل المدني',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+              ),
               const SizedBox(height: 8),
-              const Text(kOwnerLine1, textAlign: TextAlign.center, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+              const Text(
+                kOwnerLine1,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+              ),
               const SizedBox(height: 4),
-              const Text(kOwnerLine2, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFFE2E8F0))),
+              const Text(
+                kOwnerLine2,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Color(0xFFE2E8F0)),
+              ),
               const SizedBox(height: 24),
-              TextField(controller: _userCtrl, decoration: InputDecoration(labelText: 'اسم المستخدم', filled: true, fillColor: const Color(0xFF1E293B), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)))),
+              TextField(
+                controller: _userCtrl,
+                decoration: InputDecoration(
+                  labelText: 'اسم المستخدم',
+                  filled: true,
+                  fillColor: const Color(0xFF1E293B),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
               const SizedBox(height: 12),
-              TextField(controller: _passCtrl, obscureText: true, onSubmitted: (_) => _doLogin(), decoration: InputDecoration(labelText: 'كلمة المرور', filled: true, fillColor: const Color(0xFF1E293B), border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)))),
+              TextField(
+                controller: _passCtrl,
+                obscureText: true,
+                onSubmitted: (_) => _doLogin(),
+                decoration: InputDecoration(
+                  labelText: 'كلمة المرور',
+                  filled: true,
+                  fillColor: const Color(0xFF1E293B),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
               const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
                 height: 48,
                 child: ElevatedButton(
                   onPressed: _doLogin,
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                  ),
                   child: const Text('دخول النظام', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                 ),
               ),
-              if (_err.isNotEmpty) ...[const SizedBox(height: 12), Text(_err, style: const TextStyle(color: Colors.redAccent))],
+              if (_err.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(_err, style: const TextStyle(color: Colors.redAccent)),
+              ],
             ],
           ),
         ),
@@ -174,7 +218,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     'من 56 إلى 65 سنة': (56, 65),
     'من 66 إلى 100 سنة': (66, 100),
   };
-
   @override
   void initState() {
     super.initState();
@@ -369,9 +412,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _recordActivity('تسريع/تشفير القاعدة', next ? 'تفعيل تشفير القاعدة عند الإغلاق' : 'إلغاء تشفير القاعدة', 1);
     setState(() {});
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(next ? 'تم تفعيل تشفير وحماية ملف القاعدة تلقائياً عند الإغلاق.' : 'تم إلغاء قفل التشفير عن الملف.')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(next ? 'تم تفعيل تشفير وحماية ملف القاعدة تلقائياً عند الإغلاق.' : 'تم إلغاء قفل التشفير عن الملف.')),
+    );
   }
-
   int? _calcAgeYears(dynamic birthVal, [dynamic deadVal]) {
     DateTime? parseDt(dynamic v) {
       if (v == null) return null;
@@ -423,6 +467,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     setState(() => _visibleRows = out);
   }
+
   Future<void> _executeQuery(String whereSql, List<dynamic> params, {bool alertIfEmpty = false, String logAction = '', String logDetail = ''}) async {
     if (_db == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -574,7 +619,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _startFaceSearch() async {
     if (_db == null) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -671,6 +715,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   Future<void> _showFaceMatchesSheet(List<(DetectedFaceItem, List<FaceMatchResult>)> allMatches, int totalIndexed) async {
     final canPhoto = perms['view_photo'] == true;
     final enriched = <Map<String, dynamic>>[];
@@ -877,6 +922,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           child: const Text('فتح'),
                         )
                       : null,
+                ),
               );
             }),
           ],
@@ -1001,130 +1047,3 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: _idCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true))),
-                        const SizedBox(width: 6),
-                        ElevatedButton(onPressed: _searchById, style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white), child: const Text('بحث بالهوية')),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: _fnameCtrl, decoration: const InputDecoration(labelText: 'الأول', isDense: true))),
-                        const SizedBox(width: 4),
-                        Expanded(child: TextField(controller: _snameCtrl, decoration: const InputDecoration(labelText: 'الأب', isDense: true))),
-                        const SizedBox(width: 4),
-                        Expanded(child: TextField(controller: _tnameCtrl, decoration: const InputDecoration(labelText: 'الجد', isDense: true))),
-                        const SizedBox(width: 4),
-                        Expanded(child: TextField(controller: _lnameCtrl, decoration: const InputDecoration(labelText: 'العائلة', isDense: true))),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Expanded(child: TextField(controller: _birthCtrl, decoration: const InputDecoration(labelText: 'الميلاد', isDense: true))),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: _selectedGov,
-                            decoration: const InputDecoration(isDense: true),
-                            items: _govs.entries.map((e) => DropdownMenuItem(value: e.value, child: Text(e.key, style: const TextStyle(fontSize: 12)))).toList(),
-                            onChanged: (v) => setState(() => _selectedGov = v ?? ''),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        ElevatedButton(onPressed: _searchByName, style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white), child: const Text('بحث')),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        if (perms['face_search'] == true)
-                          ActionChip(
-                            avatar: const Icon(Icons.face, size: 16, color: Colors.white),
-                            backgroundColor: const Color(0xFF9333EA),
-                            label: const Text('بحث بالصورة (وجه)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                            onPressed: _startFaceSearch,
-                          ),
-                        if (perms['bulk_search'] == true) ...[
-                          ActionChip(label: const Text('كشف Excel'), onPressed: _importExcelIds),
-                          ActionChip(label: const Text('لصق أرقام'), onPressed: _pasteIdsDialog),
-                        ],
-                        if (perms['export_data'] == true) ActionChip(label: const Text('تصدير Excel'), onPressed: _exportExcel),
-                        ActionChip(
-                          label: const Text('مسح'),
-                          onPressed: () {
-                            for (final c in [_fnameCtrl, _snameCtrl, _tnameCtrl, _lnameCtrl, _birthCtrl, _idCtrl]) {
-                              c.clear();
-                            }
-                            setState(() {
-                              _masterRows = [];
-                              _visibleRows = [];
-                            });
-                          },
-                        ),
-                      ],
-}
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _statChip('الكل: ${_masterRows.length}', 'ALL', Colors.lightBlueAccent),
-                _statChip('مطابق: $matched', 'MATCHED', Colors.greenAccent),
-                _statChip('خاطئ: $review', 'REVIEW', Colors.amberAccent),
-                _statChip('غير موجود: $notFound', 'NOT_FOUND', Colors.redAccent),
-              ],
-            ),
-          ),
-          if (_busy) const LinearProgressIndicator(),
-          Expanded(
-            child: ListView.builder(
-              itemCount: _visibleRows.length,
-              itemBuilder: (_, i) {
-                final r = _visibleRows[i];
-                final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
-                final bStr = (r['birth_date'] ?? '').toString();
-                final ok = fullName.isNotEmpty;
-                return Card(
-                  color: const Color(0xFF1E293B),
-                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                  child: ListTile(
-                    onTap: () => _showPersonDetails(r),
-                    leading: CircleAvatar(backgroundColor: ok ? Colors.green : Colors.red, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
-                    title: Text(ok ? fullName : bStr, style: TextStyle(fontWeight: FontWeight.bold, color: ok ? Colors.white : Colors.amberAccent)),
-                    subtitle: Text('الهوية: ${r['id']}  |  ${perms['view_details'] == true ? "الميلاد: $bStr | ${r['governorate'] ?? ''}" : "***"}'),
-                  ),
-                );
-              },
-            ),
-          ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-          
-  Widget _statChip(String label, String code, Color color) {          
-    final active = _selectedStatusFilter == code;
-    return ChoiceChip(
-      label: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: active ? Colors.black : color)),
-      selected: active,
-      selectedColor: color,
-      onSelected: (_) {
-        _selectedStatusFilter = code;
-        _applyFilters();
-      },
-    );
-  }
-}
