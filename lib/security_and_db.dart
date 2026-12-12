@@ -174,3 +174,152 @@ class ActivityLogger {
     await db.execute('CREATE INDEX IF NOT EXISTS idx_logs_user ON activity_logs(username);');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_logs_type ON activity_logs(action_type);');
   }
+  static Future<void> log({
+    required Database? db,
+    required String username,
+    required String displayName,
+    required String actionType,
+    String details = '',
+    int resultsCount = 0,
+  }) async {
+    if (db == null || !db.isOpen) return;
+    try {
+      await initTable(db);
+      final now = DateTime.now();
+      final nowStr =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} '
+          '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+      final mCode = await getDeviceMachineCode();
+      await db.insert('activity_logs', {
+        'username': username,
+        'display_name': displayName,
+        'action_type': actionType,
+        'details': details,
+        'results_count': resultsCount,
+        'machine_code': mCode,
+        'created_at': nowStr,
+      });
+    } catch (_) {}
+  }
+}
+
+class AppConfigManager {
+  static const String _cfgKey = 'system_config_v1';
+  Map<String, dynamic> data = {};
+
+  Future<void> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_cfgKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        data = Map<String, dynamic>.from(jsonDecode(raw));
+        final users = Map<String, dynamic>.from(data['users'] ?? {});
+        if (users.containsKey('admin')) {
+          final adminPerms = Map<String, dynamic>.from(users['admin']['perms'] ?? {});
+          adminPerms['view_logs'] = true;
+          users['admin']['perms'] = adminPerms;
+          data['users'] = users;
+        }
+        return;
+      } catch (_) {}
+    }
+
+    data = {
+      'db_path': '',
+      'db_encrypted': false,
+      'face_index_dir': '',
+      'users': {
+        'admin': {
+          'password': sha256Hex('8883277'),
+          'role': 'admin',
+          'display_name': 'المدير العام (المالك)',
+          'perms': {
+            'view_photo': true,
+            'view_details': true,
+            'view_relations': true,
+            'bulk_search': true,
+            'export_data': true,
+            'face_search': true,
+            'view_logs': true,
+          },
+        },
+        'user1': {
+          'password': sha256Hex('1234'),
+          'role': 'user',
+          'display_name': 'موظف استعلامات',
+          'perms': {
+            'view_photo': false,
+            'view_details': false,
+            'view_relations': false,
+            'bulk_search': false,
+            'export_data': false,
+            'face_search': false,
+            'view_logs': false,
+          },
+        },
+      },
+    };
+    await save();
+  }
+
+  Future<void> save() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cfgKey, jsonEncode(data));
+  }
+}
+
+class RegistryQueries {
+  static List<String> nameVariants(String rawVal) {
+    final clean = rawVal.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final noSpace = clean.replaceAll(' ', '');
+    final variants = <String>{clean, noSpace};
+    const prefixes = [
+      'عبد', 'عطا', 'أبو', 'ابو', 'آل', 'ال', 'نور', 'صلاح', 'علاء',
+      'بهاء', 'ضياء', 'حسام', 'عماد', 'سيف', 'نصر', 'فتح', 'خير', 'تاج', 'زين', 'محيي', 'محي'
+    ];
+    for (final p in prefixes) {
+      if (noSpace.startsWith(p) && noSpace.length > p.length) {
+        variants.add('$p ${noSpace.substring(p.length)}');
+      }
+    }
+    return variants.where((e) => e.isNotEmpty).toList();
+  }
+
+  static bool isValidPalestinianId(String uid) {
+    if (uid.length != 9 || int.tryParse(uid) == null) return false;
+    int total = 0;
+    for (int i = 0; i < 9; i++) {
+      final d = int.parse(uid[i]);
+      final num = d * (i % 2 == 0 ? 1 : 2);
+      total += num < 10 ? num : (num ~/ 10 + num % 10);
+    }
+    return total % 10 == 0;
+  }
+
+  static String buildUsersSelectSql(String whereClause, {String limitClause = ''}) {
+    return '''
+      SELECT u.id, u.f_name, u.sec_name, u.third_name, u.l_name, u.birth_date, u.CI_MOTHER_ARB, u.governorate,
+        CASE
+          WHEN COALESCE(u.marital_status, '') LIKE '%متزوج%'
+            OR COALESCE(u.marital_status, '') LIKE '%ارمل%'
+            OR COALESCE(u.marital_status, '') LIKE '%أرمل%'
+            OR COALESCE(u.marital_status, '') LIKE '%مطلق%'
+          THEN 1 + (
+            SELECT COUNT(*) FROM relations r LEFT JOIN users u2 ON u2.id = r.id_2
+            WHERE r.id_1 = u.id AND (
+              COALESCE(r.type, '') LIKE '%زوج%' OR (
+                (COALESCE(r.type, '') LIKE '%ابن%' OR COALESCE(r.type, '') LIKE '%بنت%' OR COALESCE(r.type, '') LIKE '%ولد%')
+                AND COALESCE(u2.marital_status, '') NOT LIKE '%متزوج%'
+                AND COALESCE(u2.marital_status, '') NOT LIKE '%ارمل%'
+                AND COALESCE(u2.marital_status, '') NOT LIKE '%أرمل%'
+                AND COALESCE(u2.marital_status, '') NOT LIKE '%مطلق%'
+              )
+            )
+          )
+          ELSE 1 + (SELECT COUNT(*) FROM relations r WHERE r.id_1 = u.id)
+        END AS fam_cnt,
+        u.marital_status, u.dead_date
+      FROM users u WHERE $whereClause $limitClause
+    ''';
+  }
+}
