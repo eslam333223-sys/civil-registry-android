@@ -17,8 +17,6 @@ class FaceMatchResult {
   final int uid;
   final double similarityPct;
   FaceMatchResult({required this.uid, required this.similarityPct});
-}
-
 class OfflineFaceService {
   OrtSession? _session;
   String _loadedModelPath = '';
