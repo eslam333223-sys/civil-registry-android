@@ -176,7 +176,6 @@ class OfflineFaceService {
     }
     return vec;
   }
-
   Future<List<DetectedFaceItem>> detectAndExtractFaces(String imagePath, String faceDataDir) async {
     await _ensureModelLoaded(faceDataDir);
     final rawBytes = await File(imagePath).readAsBytes();
@@ -224,6 +223,19 @@ class OfflineFaceService {
     return items;
   }
 
+  static double _halfToFloat(int h) {
+    final s = (h >> 15) & 0x0001;
+    final e = (h >> 10) & 0x001F;
+    final f = h & 0x03FF;
+    if (e == 0) {
+      if (f == 0) return 0.0;
+      return (s == 0 ? 1.0 : -1.0) * (f / 1024.0) * math.pow(2.0, -14);
+    } else if (e == 31) {
+      return 0.0;
+    }
+    return (s == 0 ? 1.0 : -1.0) * (1.0 + f / 1024.0) * math.pow(2.0, e - 15);
+  }
+
   Future<(List<FaceMatchResult>, int)> searchInFaissFiles({
     required Float32List queryVec,
     required String faceDataDir,
@@ -251,9 +263,9 @@ class OfflineFaceService {
     }
 
     final idxLen = await idxFile.length();
-    const vectorBytes = 512 * 4;
-    final vectorsByteSize = totalVectors * vectorBytes;
-    final faissHeaderSize = idxLen - vectorsByteSize;
+    final isFp16 = (idxLen - totalVectors * 1024) >= 0 && (idxLen - totalVectors * 1024) < 4096;
+    final vectorBytes = isFp16 ? 1024 : 2048;
+    final faissHeaderSize = idxLen - (totalVectors * vectorBytes);
     if (faissHeaderSize < 0) {
       throw Exception('حجم ملف faces.index لا يتطابق مع عدد السجلات في faces_ids.npy.');
     }
@@ -262,24 +274,38 @@ class OfflineFaceService {
     final raf = await idxFile.open(mode: FileMode.read);
     try {
       await raf.setPosition(faissHeaderSize);
-      const batchVectors = 8192;
+      const batchVectors = 16384;
       int processed = 0;
 
       while (processed < totalVectors) {
         final count = math.min(batchVectors, totalVectors - processed);
         final chunk = await raf.read(count * vectorBytes);
-        final floatView = chunk.buffer.asFloat32List(chunk.offsetInBytes, count * 512);
 
-        for (int v = 0; v < count; v++) {
-          final base = v * 512;
-          double dot = 0.0;
-          for (int d = 0; d < 512; d++) {
-            dot += queryVec[d] * floatView[base + d];
+        if (isFp16) {
+          final u16View = chunk.buffer.asUint16List(chunk.offsetInBytes, count * 512);
+          for (int v = 0; v < count; v++) {
+            final base = v * 512;
+            double dot = 0.0;
+            for (int d = 0; d < 512; d++) {
+              dot += queryVec[d] * _halfToFloat(u16View[base + d]);
+            }
+            final pct = (dot * 100.0).clamp(0.0, 100.0);
+            if (pct >= minSimilarityPct) {
+              topResults.add(FaceMatchResult(uid: idsList[processed + v], similarityPct: pct));
+            }
           }
-          final pct = (dot * 100.0).clamp(0.0, 100.0);
-          if (pct >= minSimilarityPct) {
-            final uid = idsList[processed + v];
-            topResults.add(FaceMatchResult(uid: uid, similarityPct: pct));
+        } else {
+          final floatView = chunk.buffer.asFloat32List(chunk.offsetInBytes, count * 512);
+          for (int v = 0; v < count; v++) {
+            final base = v * 512;
+            double dot = 0.0;
+            for (int d = 0; d < 512; d++) {
+              dot += queryVec[d] * floatView[base + d];
+            }
+            final pct = (dot * 100.0).clamp(0.0, 100.0);
+            if (pct >= minSimilarityPct) {
+              topResults.add(FaceMatchResult(uid: idsList[processed + v], similarityPct: pct));
+            }
           }
         }
         processed += count;
