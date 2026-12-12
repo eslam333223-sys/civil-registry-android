@@ -1112,7 +1112,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ],
       ),
     );
-  Widget _statChip(String label, String code, Color color) {
+        ],
+      ),
+    );
+  }
+  Widget _statChip(String label, String code, Color color) {          
     final active = _selectedStatusFilter == code;
     return ChoiceChip(
       label: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: active ? Colors.black : color)),
