@@ -727,7 +727,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final fullName = [u['f_name'], u['sec_name'], u['third_name'], u['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
         Uint8List? dbPhoto;
         if (canPhoto) {
-          final iRows = await _db!.rawQuery('SELECT image FROM user_images WHERE user_id = ? AND length(image) > 100 LIMIT 1', [m.uid]);
+          final iRows = await _db!.rawQuery(
+            "SELECT image FROM user_images WHERE (user_id = ? OR CAST(user_id AS TEXT) = ?) AND typeof(image) = 'blob' AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1",
+            [m.uid, '${m.uid}'],
+          );
           if (iRows.isNotEmpty) {
             dbPhoto = OfflineFaceService.normalizeDbImageBytes(iRows.first['image']);
           }
@@ -835,7 +838,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _matchIdsList(ids, sourceLabel: 'لصق مباشر لأرقام الهوية');
     }
   }
-
   Future<void> _exportExcel() async {
     if (_visibleRows.isEmpty) return;
     final excel = xl.Excel.createExcel();
@@ -935,8 +937,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final uid = (r['id'] ?? '').toString();
     final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
     Uint8List? photoBytes;
-    if (perms['view_photo'] == true && _db != null && int.tryParse(uid) != null) {
-      final imgs = await _db!.rawQuery('SELECT image FROM user_images WHERE user_id = ? AND length(image) > 100 LIMIT 1', [int.parse(uid)]);
+    if (perms['view_photo'] == true && _db != null && uid.isNotEmpty) {
+      final uidInt = int.tryParse(uid) ?? -1;
+      final imgs = await _db!.rawQuery(
+        "SELECT image FROM user_images WHERE (user_id = ? OR CAST(user_id AS TEXT) = ?) AND typeof(image) = 'blob' AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1",
+        [uidInt, uid],
+      );
       if (imgs.isNotEmpty) {
         photoBytes = OfflineFaceService.normalizeDbImageBytes(imgs.first['image']);
       }
