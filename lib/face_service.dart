@@ -152,10 +152,11 @@ class OfflineFaceService {
 
   Future<void> _ensureModelLoaded(String dirPath) async {
     final modelCandidates = [
+      '$dirPath/w600k_mbf.onnx',
       '$dirPath/w600k_r50.onnx',
       '$dirPath/model.onnx',
+      '/storage/emulated/0/Download/w600k_mbf.onnx',
       '/storage/emulated/0/Download/w600k_r50.onnx',
-      '/storage/emulated/0/face_index_data/w600k_r50.onnx',
     ];
     String? foundModel;
     for (final p in modelCandidates) {
@@ -165,7 +166,7 @@ class OfflineFaceService {
       }
     }
     if (foundModel == null) {
-      throw Exception('لم يتم العثور على ملف النموذج (w600k_r50.onnx) داخل مجلد face_index_data!');
+      throw Exception('لم يتم العثور على ملف النموذج (w600k_mbf.onnx أو w600k_r50.onnx) داخل مجلد face_index_data!');
     }
     if (_session != null && _loadedModelPath == foundModel) return;
 
@@ -175,6 +176,87 @@ class OfflineFaceService {
     _loadedModelPath = foundModel;
   }
 
+  img.Image _alignFace112(img.Image fullImg, Face face) {
+    final lEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
+    final rEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
+    final nose = face.landmarks[FaceLandmarkType.noseBase]?.position;
+    final lMouth = face.landmarks[FaceLandmarkType.leftMouth]?.position;
+    final rMouth = face.landmarks[FaceLandmarkType.rightMouth]?.position;
+
+    if (lEye != null && rEye != null && nose != null && lMouth != null && rMouth != null) {
+      // InsightFace standard 112x112 reference points
+      // Note: MLKit leftEye is subject's left eye (image right side)
+      final src = <(double, double)>[
+        (rEye.x.toDouble(), rEye.y.toDouble()),
+        (lEye.x.toDouble(), lEye.y.toDouble()),
+        (nose.x.toDouble(), nose.y.toDouble()),
+        (rMouth.x.toDouble(), rMouth.y.toDouble()),
+        (lMouth.x.toDouble(), lMouth.y.toDouble()),
+      ];
+      const dst = <(double, double)>[
+        (38.2946, 51.6963),
+        (73.5318, 51.5014),
+        (56.0252, 71.7366),
+        (41.5493, 92.3655),
+        (70.7299, 92.2041),
+      ];
+
+      double srcMeanX = 0, srcMeanY = 0, dstMeanX = 0, dstMeanY = 0;
+      for (int i = 0; i < 5; i++) {
+        srcMeanX += src[i].$1;
+        srcMeanY += src[i].$2;
+        dstMeanX += dst[i].$1;
+        dstMeanY += dst[i].$2;
+      }
+      srcMeanX /= 5.0;
+      srcMeanY /= 5.0;
+      dstMeanX /= 5.0;
+      dstMeanY /= 5.0;
+
+      double srcVar = 0, numA = 0, numB = 0;
+      for (int i = 0; i < 5; i++) {
+        final sx = src[i].$1 - srcMeanX;
+        final sy = src[i].$2 - srcMeanY;
+        final dx = dst[i].$1 - dstMeanX;
+        final dy = dst[i].$2 - dstMeanY;
+        srcVar += sx * sx + sy * sy;
+        numA += sx * dx + sy * dy;
+        numB += sx * dy - sy * dx;
+      }
+
+      if (srcVar > 1e-6) {
+        final a = numA / srcVar;
+        final b = numB / srcVar;
+        final det = a * a + b * b;
+        if (det > 1e-8) {
+          final invA = a / det;
+          final invB = b / det;
+          final tx = dstMeanX - (a * srcMeanX - b * srcMeanY);
+          final ty = dstMeanY - (b * srcMeanX + a * srcMeanY);
+
+          final aligned = img.Image(width: 112, height: 112);
+          for (int y = 0; y < 112; y++) {
+            for (int x = 0; x < 112; x++) {
+              final u = x - tx;
+              final v = y - ty;
+              final sx = (invA * u + invB * v).round().clamp(0, fullImg.width - 1);
+              final sy = (-invB * u + invA * v).round().clamp(0, fullImg.height - 1);
+              aligned.setPixel(x, y, fullImg.getPixel(sx, sy));
+            }
+          }
+          return aligned;
+        }
+      }
+    }
+
+    final box = face.boundingBox;
+    final x1 = math.max(0, (box.left - box.width * 0.10).round());
+    final y1 = math.max(0, (box.top - box.height * 0.15).round());
+    final x2 = math.min(fullImg.width, (box.right + box.width * 0.10).round());
+    final y2 = math.min(fullImg.height, (box.bottom + box.height * 0.10).round());
+    final crop = img.copyCrop(fullImg, x: x1, y: y1, width: math.max(1, x2 - x1), height: math.max(1, y2 - y1));
+    return img.copyResize(crop, width: 112, height: 112, interpolation: img.Interpolation.linear);
+  }
   Float32List _runOnnxEmbedding(img.Image faceCrop112) {
     final inputFloats = Float32List(1 * 3 * 112 * 112);
     int rOff = 0;
@@ -220,18 +302,21 @@ class OfflineFaceService {
     }
     return vec;
   }
+
   Future<List<DetectedFaceItem>> detectAndExtractFaces(String imagePath, String faceDataDir) async {
     await _ensureModelLoaded(faceDataDir);
     final rawBytes = await File(imagePath).readAsBytes();
-    final fullImg = img.decodeImage(rawBytes);
-    if (fullImg == null) {
+    final decoded = img.decodeImage(rawBytes);
+    if (decoded == null) {
       throw Exception('تعذر قراءة ملف الصورة المختار.');
     }
+    final fullImg = img.bakeOrientation(decoded);
 
     final detector = FaceDetector(
       options: FaceDetectorOptions(
         performanceMode: FaceDetectorMode.accurate,
-        minFaceSize: 0.08,
+        enableLandmarks: true,
+        minFaceSize: 0.06,
       ),
     );
 
@@ -254,12 +339,12 @@ class OfflineFaceService {
       final x2 = math.min(fullImg.width, (box.right + bw * 0.15).round());
       final y2 = math.min(fullImg.height, (box.bottom + bh * 0.15).round());
 
-      if (x2 - x1 < 20 || y2 - y1 < 20) continue;
+      if (x2 - x1 < 18 || y2 - y1 < 18) continue;
 
       final previewCrop = img.copyCrop(fullImg, x: x1, y: y1, width: x2 - x1, height: y2 - y1);
-      final modelCrop = img.copyResize(previewCrop, width: 112, height: 112, interpolation: img.Interpolation.linear);
+      final aligned112 = _alignFace112(fullImg, faces[i]);
 
-      final emb = _runOnnxEmbedding(modelCrop);
+      final emb = _runOnnxEmbedding(aligned112);
       final pngBytes = Uint8List.fromList(img.encodePng(previewCrop));
 
       items.add(DetectedFaceItem(faceNum: i + 1, cropPng: pngBytes, embedding: emb));
@@ -376,7 +461,7 @@ class OfflineFaceService {
     for (final item in topResults) {
       if (seen.contains(item.uid)) continue;
       bestScore ??= item.similarityPct;
-      if (bestScore >= 55.0 && item.similarityPct < 38.0) continue;
+      if (bestScore >= 55.0 && item.similarityPct < 35.0) continue;
       seen.add(item.uid);
       unique.add(item);
       if (unique.length >= topK) break;
@@ -389,7 +474,7 @@ class OfflineFaceService {
     required Float32List queryVec,
     required String faceDataDir,
     int topK = 15,
-    double minSimilarityPct = 30.0,
+    double minSimilarityPct = 23.0,
   }) async {
     return await Isolate.run(() => _searchWorker({
       'queryVec': queryVec,
