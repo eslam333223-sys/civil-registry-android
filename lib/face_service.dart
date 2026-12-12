@@ -66,24 +66,45 @@ class OfflineFaceService {
     return sliced;
   }
 
-  static Future<String?> locateFaceDataDir(String dbPath, String savedDir) async {
-    final candidates = <String>[
-      if (savedDir.isNotEmpty) savedDir,
-      if (dbPath.isNotEmpty) '${File(dbPath).parent.path}/face_index_data',
-      '/storage/emulated/0/Download/face_index_data',
-      '/storage/emulated/0/Documents/face_index_data',
-      '/storage/emulated/0/وطن السجل المدني/face_index_data',
-      '/storage/emulated/0/وطن/face_index_data',
-      '/storage/emulated/0/face_index_data',
-    ];
-    for (final d in candidates) {
-      final fIdx = File('$d/faces.index');
-      final fIds = File('$d/faces_ids.npy');
-      if (await fIdx.exists() && await fIds.exists()) {
-        return d;
+    static Future<String?> locateFaceDataDir(String dbPath, String savedDir) async {
+    Future<bool> isValidDir(String d) async {
+      if (d.isEmpty) return false;
+      return await File('$d/faces.index').exists() && await File('$d/faces_ids.npy').exists();
+    }
+
+    if (await isValidDir(savedDir)) return savedDir;
+    if (dbPath.isNotEmpty) {
+      final nearDb = '${File(dbPath).parent.path}/face_index_data';
+      if (await isValidDir(nearDb)) return nearDb;
+    }
+
+    final roots = <Directory>[Directory('/storage/emulated/0')];
+    try {
+      final storageDir = Directory('/storage');
+      if (await storageDir.exists()) {
+        await for (final entity in storageDir.list()) {
+          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
+            roots.add(entity);
+          }
+        }
       }
+    } catch (_) {}
+
+    for (final root in roots) {
+      if (!await root.exists()) continue;
+      if (await isValidDir('${root.path}/face_index_data')) return '${root.path}/face_index_data';
+      try {
+        await for (final sub in root.list()) {
+          if (sub is Directory) {
+            final name = sub.path.split('/').last;
+            if (name.startsWith('.') || name == 'Android') continue;
+            if (await isValidDir('${sub.path}/face_index_data')) return '${sub.path}/face_index_data';
+          }
+        }
+      } catch (_) {}
     }
     return null;
+  }
   }
 
   Future<void> _ensureModelLoaded(String dirPath) async {
