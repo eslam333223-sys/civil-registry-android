@@ -156,3 +156,131 @@ class OfflineFaceService {
     }
     return vec;
   }
+  Future<List<DetectedFaceItem>> detectAndExtractFaces(String imagePath, String faceDataDir) async {
+    await _ensureModelLoaded(faceDataDir);
+    final rawBytes = await File(imagePath).readAsBytes();
+    final fullImg = img.decodeImage(rawBytes);
+    if (fullImg == null) {
+      throw Exception('تعذر قراءة ملف الصورة المختار.');
+    }
+
+    final detector = FaceDetector(
+      options: FaceDetectorOptions(
+        performanceMode: FaceDetectorMode.accurate,
+        minFaceSize: 0.08,
+      ),
+    );
+
+    final inputImage = InputImage.fromFilePath(imagePath);
+    final faces = await detector.processImage(inputImage);
+    await detector.close();
+
+    if (faces.isEmpty) return [];
+
+    faces.sort((a, b) => b.boundingBox.left.compareTo(a.boundingBox.left));
+    final items = <DetectedFaceItem>[];
+
+    for (int i = 0; i < faces.length; i++) {
+      final box = faces[i].boundingBox;
+      final bw = box.width;
+      final bh = box.height;
+
+      final x1 = math.max(0, (box.left - bw * 0.15).round());
+      final y1 = math.max(0, (box.top - bh * 0.20).round());
+      final x2 = math.min(fullImg.width, (box.right + bw * 0.15).round());
+      final y2 = math.min(fullImg.height, (box.bottom + bh * 0.15).round());
+
+      if (x2 - x1 < 20 || y2 - y1 < 20) continue;
+
+      final previewCrop = img.copyCrop(fullImg, x: x1, y: y1, width: x2 - x1, height: y2 - y1);
+      final modelCrop = img.copyResize(previewCrop, width: 112, height: 112, interpolation: img.Interpolation.linear);
+
+      final emb = _runOnnxEmbedding(modelCrop);
+      final pngBytes = Uint8List.fromList(img.encodePng(previewCrop));
+
+      items.add(DetectedFaceItem(faceNum: i + 1, cropPng: pngBytes, embedding: emb));
+    }
+    return items;
+  }
+
+  Future<(List<FaceMatchResult>, int)> searchInFaissFiles({
+    required Float32List queryVec,
+    required String faceDataDir,
+    int topK = 15,
+    double minSimilarityPct = 30.0,
+  }) async {
+    final idsFile = File('$faceDataDir/faces_ids.npy');
+    final idxFile = File('$faceDataDir/faces.index');
+
+    final idsBytes = await idsFile.readAsBytes();
+    if (idsBytes.length < 128) {
+      throw Exception('ملف faces_ids.npy تالف أو فارغ.');
+    }
+    final headerLen = idsBytes[8] | (idsBytes[9] << 8);
+    final idsDataOffset = 10 + headerLen;
+    final totalVectors = (idsBytes.length - idsDataOffset) ~/ 8;
+    if (totalVectors <= 0) {
+      throw Exception('لا توجد بيانات مفهرسة داخل faces_ids.npy.');
+    }
+
+    final idsByteData = ByteData.sublistView(idsBytes, idsDataOffset);
+    final idsList = Int64List(totalVectors);
+    for (int i = 0; i < totalVectors; i++) {
+      idsList[i] = idsByteData.getInt64(i * 8, Endian.little);
+    }
+
+    final idxLen = await idxFile.length();
+    const vectorBytes = 512 * 4;
+    final vectorsByteSize = totalVectors * vectorBytes;
+    final faissHeaderSize = idxLen - vectorsByteSize;
+    if (faissHeaderSize < 0) {
+      throw Exception('حجم ملف faces.index لا يتطابق مع عدد السجلات في faces_ids.npy.');
+    }
+
+    final topResults = <FaceMatchResult>[];
+    final raf = await idxFile.open(mode: FileMode.read);
+    try {
+      await raf.setPosition(faissHeaderSize);
+      const batchVectors = 8192;
+      int processed = 0;
+
+      while (processed < totalVectors) {
+        final count = math.min(batchVectors, totalVectors - processed);
+        final chunk = await raf.read(count * vectorBytes);
+        final floatView = chunk.buffer.asFloat32List(chunk.offsetInBytes, count * 512);
+
+        for (int v = 0; v < count; v++) {
+          final base = v * 512;
+          double dot = 0.0;
+          for (int d = 0; d < 512; d++) {
+            dot += queryVec[d] * floatView[base + d];
+          }
+          final pct = (dot * 100.0).clamp(0.0, 100.0);
+          if (pct >= minSimilarityPct) {
+            final uid = idsList[processed + v];
+            topResults.add(FaceMatchResult(uid: uid, similarityPct: pct));
+          }
+        }
+        processed += count;
+      }
+    } finally {
+      await raf.close();
+    }
+
+    topResults.sort((a, b) => b.similarityPct.compareTo(a.similarityPct));
+    final unique = <FaceMatchResult>[];
+    final seen = <int>{};
+    double? bestScore;
+
+    for (final item in topResults) {
+      if (seen.contains(item.uid)) continue;
+      bestScore ??= item.similarityPct;
+      if (bestScore >= 55.0 && item.similarityPct < 38.0) continue;
+      seen.add(item.uid);
+      unique.add(item);
+      if (unique.length >= topK) break;
+    }
+
+    return (unique, totalVectors);
+  }
+}
