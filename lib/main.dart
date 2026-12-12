@@ -234,11 +234,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    if (state == AppLifecycleState.detached) {
       _closeAndLockDb();
-    } else if (state == AppLifecycleState.resumed && _db == null && _dbPath.isNotEmpty) {
+    } else if (state == AppLifecycleState.resumed && (_db == null || !_db!.isOpen) && _dbPath.isNotEmpty) {
       _openDbFile(_dbPath, logEntry: false);
     }
+  }
+
+  Future<bool> _ensureDbReady() async {
+    if (_db != null && _db!.isOpen) return true;
+    String path = _dbPath.isNotEmpty ? _dbPath : (widget.cfg.data['db_path'] ?? '').toString();
+    if (path.isNotEmpty && await File(path).exists()) {
+      await _openDbFile(path, logEntry: false);
+    }
+    return _db != null && _db!.isOpen;
   }
 
   Future<void> _recordActivity(String action, String details, int count) async {
@@ -325,6 +334,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       final db = await openDatabase(path);
       await ActivityLogger.initTable(db);
+      db.execute('CREATE INDEX IF NOT EXISTS idx_img_uid ON user_images(user_id);').catchError((_) {});
+      db.execute('CREATE INDEX IF NOT EXISTS idx_rel_1 ON relations(id_1);').catchError((_) {});
       if (!mounted) return;
       setState(() {
         _db = db;
@@ -341,7 +352,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _closeAndLockDb() async {
     if (_db != null && _db!.isOpen) {
-      await _recordActivity('خروج من النظام', 'إغلاق التطبيق أو الانتقال للخلفية', 0);
+      await _recordActivity('خروج من النظام', 'إغلاق التطبيق نهائياً', 0);
       await _db!.close();
       _db = null;
     }
@@ -381,7 +392,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _optimizeDb() async {
-    if (_db == null) return;
+    if (!await _ensureDbReady()) return;
     setState(() => _busy = true);
     try {
       await _db!.execute('PRAGMA case_sensitive_like = ON;');
@@ -469,8 +480,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _executeQuery(String whereSql, List<dynamic> params, {bool alertIfEmpty = false, String logAction = '', String logDetail = ''}) async {
-    if (_db == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
     setState(() => _busy = true);
@@ -513,8 +524,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _searchByName() async {
-    if (_db == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
     final conds = <String>[];
@@ -584,8 +595,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _matchIdsList(List<String> rawIds, {String sourceLabel = 'مطابقة قائمة', String actionName = 'مطابقة جماعية'}) async {
-    if (_db == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
     setState(() => _busy = true);
@@ -620,8 +631,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
   Future<void> _startFaceSearch() async {
-    if (_db == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
     final faceDir = await OfflineFaceService.locateFaceDataDir(_dbPath, (widget.cfg.data['face_index_dir'] ?? '').toString());
@@ -717,19 +728,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showFaceMatchesSheet(List<(DetectedFaceItem, List<FaceMatchResult>)> allMatches, int totalIndexed) async {
+    if (!await _ensureDbReady()) return;
     final canPhoto = perms['view_photo'] == true;
     final enriched = <Map<String, dynamic>>[];
 
     for (final (faceItem, matches) in allMatches) {
       for (final m in matches) {
-        final uRows = await _db!.rawQuery('SELECT f_name, sec_name, third_name, l_name, birth_date, governorate FROM users WHERE id = ?', [m.uid]);
+        final uidStr = '${m.uid}'.padLeft(9, '0');
+        final uRows = await _db!.rawQuery('SELECT id, f_name, sec_name, third_name, l_name, birth_date, governorate FROM users WHERE id IN (?, ?)', [uidStr, '${m.uid}']);
         final u = uRows.isNotEmpty ? uRows.first : <String, dynamic>{};
         final fullName = [u['f_name'], u['sec_name'], u['third_name'], u['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
         Uint8List? dbPhoto;
         if (canPhoto) {
           final iRows = await _db!.rawQuery(
-            "SELECT image FROM user_images WHERE (user_id = ? OR CAST(user_id AS TEXT) = ?) AND typeof(image) = 'blob' AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1",
-            [m.uid, '${m.uid}'],
+            'SELECT image FROM user_images WHERE user_id IN (?, ?) AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1',
+            [m.uid, uidStr],
           );
           if (iRows.isNotEmpty) {
             dbPhoto = OfflineFaceService.normalizeDbImageBytes(iRows.first['image']);
@@ -738,7 +751,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         enriched.add({
           'faceNum': faceItem.faceNum,
           'qCrop': faceItem.cropPng,
-          'uid': m.uid,
+          'uid': u['id'] ?? uidStr,
           'pct': m.similarityPct,
           'name': fullName.isEmpty ? 'غير مسجل بالأسماء' : fullName,
           'birth': (u['birth_date'] ?? '').toString(),
@@ -885,11 +898,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _showFamilySheet(String uid, String fullName) async {
-    if (_db == null) return;
+    if (!await _ensureDbReady()) return;
     final rels = await _db!.rawQuery('''
-      SELECT DISTINCT r.type, u2.id, u2.f_name, u2.sec_name, u2.third_name, u2.l_name, u2.birth_date, u2.marital_status, u2.dead_date
+      SELECT r.type, u2.id, u2.f_name, u2.sec_name, u2.third_name, u2.l_name, u2.birth_date, u2.marital_status, u2.dead_date
       FROM relations r LEFT JOIN users u2 ON u2.id = r.id_2
-      WHERE r.id_1 = ? AND r.id_2 != ?
+      WHERE r.id_1 = ? AND r.id_2 != ? LIMIT 50
     ''', [uid, uid]);
     await _recordActivity('عرض أفراد العائلة', 'عرض شجرة عائلة: $fullName (هوية: $uid)', rels.length);
     if (!mounted) return;
@@ -937,10 +950,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final uid = (r['id'] ?? '').toString();
     final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
     Uint8List? photoBytes;
-    if (perms['view_photo'] == true && _db != null && uid.isNotEmpty) {
+    if (perms['view_photo'] == true && await _ensureDbReady() && uid.isNotEmpty) {
       final uidInt = int.tryParse(uid) ?? -1;
       final imgs = await _db!.rawQuery(
-        "SELECT image FROM user_images WHERE (user_id = ? OR CAST(user_id AS TEXT) = ?) AND typeof(image) = 'blob' AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1",
+        'SELECT image FROM user_images WHERE user_id IN (?, ?) AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1',
         [uidInt, uid],
       );
       if (imgs.isNotEmpty) {
