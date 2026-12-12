@@ -1047,3 +1047,128 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: _idCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true))),
+                        const SizedBox(width: 6),
+                        ElevatedButton(onPressed: _searchById, style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white), child: const Text('بحث بالهوية')),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: _fnameCtrl, decoration: const InputDecoration(labelText: 'الأول', isDense: true))),
+                        const SizedBox(width: 4),
+                        Expanded(child: TextField(controller: _snameCtrl, decoration: const InputDecoration(labelText: 'الأب', isDense: true))),
+                        const SizedBox(width: 4),
+                        Expanded(child: TextField(controller: _tnameCtrl, decoration: const InputDecoration(labelText: 'الجد', isDense: true))),
+                        const SizedBox(width: 4),
+                        Expanded(child: TextField(controller: _lnameCtrl, decoration: const InputDecoration(labelText: 'العائلة', isDense: true))),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(child: TextField(controller: _birthCtrl, decoration: const InputDecoration(labelText: 'الميلاد', isDense: true))),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            value: _selectedGov,
+                            decoration: const InputDecoration(isDense: true),
+                            items: _govs.entries.map((e) => DropdownMenuItem(value: e.value, child: Text(e.key, style: const TextStyle(fontSize: 12)))).toList(),
+                            onChanged: (v) => setState(() => _selectedGov = v ?? ''),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ElevatedButton(onPressed: _searchByName, style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF10B981), foregroundColor: Colors.white), child: const Text('بحث')),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (perms['face_search'] == true)
+                          ActionChip(
+                            avatar: const Icon(Icons.face, size: 16, color: Colors.white),
+                            backgroundColor: const Color(0xFF9333EA),
+                            label: const Text('بحث بالصورة (وجه)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                            onPressed: _startFaceSearch,
+                          ),
+                        if (perms['bulk_search'] == true) ...[
+                          ActionChip(label: const Text('كشف Excel'), onPressed: _importExcelIds),
+                          ActionChip(label: const Text('لصق أرقام'), onPressed: _pasteIdsDialog),
+                        ],
+                        if (perms['export_data'] == true) ActionChip(label: const Text('تصدير Excel'), onPressed: _exportExcel),
+                        ActionChip(
+                          label: const Text('مسح'),
+                          onPressed: () {
+                            for (final c in [_fnameCtrl, _snameCtrl, _tnameCtrl, _lnameCtrl, _birthCtrl, _idCtrl]) {
+                              c.clear();
+                            }
+                            setState(() {
+                              _masterRows = [];
+                              _visibleRows = [];
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _statChip('الكل: ${_masterRows.length}', 'ALL', Colors.lightBlueAccent),
+                _statChip('مطابق: $matched', 'MATCHED', Colors.greenAccent),
+                _statChip('خاطئ: $review', 'REVIEW', Colors.amberAccent),
+                _statChip('غير موجود: $notFound', 'NOT_FOUND', Colors.redAccent),
+              ],
+            ),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _visibleRows.length,
+              itemBuilder: (_, i) {
+                final r = _visibleRows[i];
+                final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
+                final bStr = (r['birth_date'] ?? '').toString();
+                final ok = fullName.isNotEmpty;
+                return Card(
+                  color: const Color(0xFF1E293B),
+                  margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  child: ListTile(
+                    onTap: () => _showPersonDetails(r),
+                    leading: CircleAvatar(backgroundColor: ok ? Colors.green : Colors.red, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
+                    title: Text(ok ? fullName : bStr, style: TextStyle(fontWeight: FontWeight.bold, color: ok ? Colors.white : Colors.amberAccent)),
+                    subtitle: Text('الهوية: ${r['id']}  |  ${perms['view_details'] == true ? "الميلاد: $bStr | ${r['governorate'] ?? ''}" : "***"}'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statChip(String label, String code, Color color) {
+    final active = _selectedStatusFilter == code;
+    return ChoiceChip(
+      label: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: active ? Colors.black : color)),
+      selected: active,
+      selectedColor: color,
+      onSelected: (_) {
+        _selectedStatusFilter = code;
+        _applyFilters();
+      },
+    );
+  }
+}
