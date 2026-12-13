@@ -1302,14 +1302,54 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         body: Column(
           children: [
             Container(
-              width: double.infinity,
-              color: _db != null ? const Color(0xFF064E3B) : const Color(0xFF7F1D1D),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                _db != null ? 'متصل: $_dbPath' : 'غير متصل بقاعدة البيانات (اختر aids.db من القائمة العلوية)',
-                style: const TextStyle(fontSize: 11),
-                overflow: TextOverflow.ellipsis,
-              ),
+            Builder(
+              builder: (context) {
+                final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
+                final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
+                final now = DateTime.now();
+                final todayStr = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+                final lastDate = (uObj['last_query_date'] ?? '').toString();
+                final used = (lastDate == todayStr) ? ((uObj['queries_used'] as int?) ?? 0) : 0;
+                final limit = (uObj['query_limit'] as int?) ?? 0;
+
+                String quotaText = '';
+                if (!isAdmin) {
+                  quotaText = limit == 0
+                      ? 'الاستعلامات اليوم: $used (غير محدود)'
+                      : 'الاستعلامات اليوم: $used / $limit (المتبقي: ${(limit - used).clamp(0, limit)})';
+                }
+
+                return Container(
+                  width: double.infinity,
+                  color: _db != null ? const Color(0xFF064E3B) : const Color(0xFF7F1D1D),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _db != null ? 'متصل: $_dbPath' : 'غير متصل بقاعدة البيانات (اختر aids.db)',
+                          style: const TextStyle(fontSize: 11),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (quotaText.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black38,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            quotaText,
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
             ),
             ExpansionTile(
               title: const Text('أدوات البحث والمطابقة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF38BDF8))),
