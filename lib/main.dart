@@ -1007,6 +1007,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+      Future<void> _confirmAndExit() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('تأكيد الخروج', style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold)),
+        content: const Text('هل تريد الخروج من البرنامج وإغلاق قاعدة البيانات بأمان؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            child: const Text('نعم، خروج'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true) {
+      await _closeAndLockDb();
+      exit(0);
+    }
+  }
     int matched = 0, review = 0, notFound = 0;
     for (final r in _masterRows) {
       final fn = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
@@ -1020,22 +1045,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('استعلام سجل مدني', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-        actions: [
-          if (isAdmin || perms['view_logs'] == true)
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _confirmAndExit();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('استعلام سجل مدني', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          actions: [
             IconButton(
-              icon: const Icon(Icons.history, color: Color(0xFF38BDF8)),
-              tooltip: 'سجل الحركات',
-              onPressed: () {
-                if (_db != null) {
-                  Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin)));
-                }
-              },
+              icon: const Icon(Icons.exit_to_app, color: Colors.redAccent),
+              tooltip: 'خروج من البرنامج',
+              onPressed: _confirmAndExit,
             ),
-          if (isAdmin)
-            PopupMenuButton<String>(
+            if (isAdmin || perms['view_logs'] == true)
+              IconButton(
+                icon: const Icon(Icons.history, color: Color(0xFF38BDF8)),
+                tooltip: 'سجل الحركات',
+                onPressed: () {
+                  if (_db != null) {
+                    Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin)));
+                  }
+                },
+              ),
+            if (isAdmin)
+              PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'perms') {
                   Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity)));
@@ -1180,11 +1217,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 );
               },
             ),
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  ),
+);
 
   Widget _statChip(String label, String code, Color color) {
     final active = _selectedStatusFilter == code;
