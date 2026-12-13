@@ -30,7 +30,16 @@ Future<void> applyScreenSecurity(bool preventScreenshot) async {
     await channel.invokeMethod('setSecureScreen', {'enable': preventScreenshot});
   } catch (_) {}
 }
-
+Future<int> getDeviceElapsedMs() async {
+  if (!Platform.isAndroid) return 0;
+  try {
+    const channel = MethodChannel('com.abdelal.civilregistry/security');
+    final ms = await channel.invokeMethod<int>('getUptimeMs');
+    return ms ?? 0;
+  } catch (_) {
+    return 0;
+  }
+}
 Future<String> getDeviceMachineCode() async {
   final parts = <String>[];
   try {
