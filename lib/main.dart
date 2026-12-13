@@ -236,7 +236,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final blockShot = !isAdmin && (perms['prevent_screenshot'] == true);
     await applyScreenSecurity(blockShot);
   }
-
   Future<bool> _checkAndConsumeQueryQuota() async {
     if (isAdmin) return true;
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
@@ -246,11 +245,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final now = DateTime.now();
     final todayStr = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     final lastDate = (uObj['last_query_date'] ?? '').toString();
+    final lastElapsed = (uObj['last_query_elapsed_ms'] as int?) ?? 0;
+    final currentElapsed = await getDeviceElapsedMs();
 
     int used = (uObj['queries_used'] as int?) ?? 0;
 
-    // تجديد الحصة تلقائياً عند دخول يوم جديد
+    if (lastDate.isNotEmpty && todayStr.compareTo(lastDate) < 0) {
+      if (mounted) {
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: const Text('تلاعب بتاريخ الجهاز', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            content: const Text('تم اكتشاف تأخير في تاريخ الجهاز! يرجى ضبط الساعة والتاريخ الصحيح للمتابعة.'),
+            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
+          ),
+        );
+      }
+      return false;
+    }
+
     if (lastDate != todayStr) {
+      bool allowReset = true;
+      if (lastDate.isNotEmpty && limit > 0 && used >= limit && currentElapsed > 0 && lastElapsed > 0) {
+        final diffMs = currentElapsed - lastElapsed;
+        if (diffMs >= 0 && diffMs < 18 * 3600 * 1000) {
+          allowReset = false;
+        }
+      }
+
+      if (!allowReset) {
+        if (mounted) {
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              title: const Text('محاولة تقديم تاريخ الجهاز', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+              content: const Text('تم اكتشاف تقديم في تاريخ الهاتف لتجاوز الحد اليومي!\nلن تتجدد الحصة إلا بعد مرور 24 ساعة حقيقية أو تصفيرها من المدير.'),
+              actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
+            ),
+          );
+        }
+        return false;
+      }
+
       used = 0;
       uObj['last_query_date'] = todayStr;
       uObj['queries_used'] = 0;
@@ -263,7 +301,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           builder: (ctx) => AlertDialog(
             backgroundColor: const Color(0xFF1E293B),
             title: const Text('انتهت الحصة اليومية للاستعلامات', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-            content: Text('لقد استنفدت الحد اليومي المسموح به من الاستعلامات ($used من $limit).\nسيتم تجديد الحصة تلقائياً غداً، أو يمكنك مراجعة المدير.'),
+            content: Text('لقد استنفدت الحد اليومي المسموح به من الاستعلامات ($used من $limit).\nسيتم تجديد الحصة تلقائياً بعد مرور يوم كامل، أو يمكنك مراجعة المدير.'),
             actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
           ),
         );
@@ -273,6 +311,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     uObj['queries_used'] = used + 1;
     uObj['last_query_date'] = todayStr;
+    if (currentElapsed > 0) {
+      uObj['last_query_elapsed_ms'] = currentElapsed;
+    }
     users[widget.username] = uObj;
     widget.cfg.data['users'] = users;
     await widget.cfg.save();
