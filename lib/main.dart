@@ -1299,11 +1299,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
           ],
         ),
-        body: Column(
-          children: [
-            Container(
-            Builder(
-              builder: (context) {
+body: Column(
+  children: [
+    Builder(
+      builder: (context) {
                 final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
                 final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
                 final now = DateTime.now();
