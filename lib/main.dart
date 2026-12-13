@@ -715,7 +715,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _recordActivity('بحث بالصورة (وجه)', 'هاتف أندرويد | وجوه: ${chosen.length}', foundCnt);
       if (!mounted) return;
       if (foundCnt == 0) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مطابقات فوق 30%.')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مطابقات فوق 26%.')));
         return;
       }
       await _showFaceMatchesSheet(allMatches, totalIndexed);
@@ -734,15 +734,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     for (final (faceItem, matches) in allMatches) {
       for (final m in matches) {
-        final uidStr = '${m.uid}'.padLeft(9, '0');
-        final uRows = await _db!.rawQuery('SELECT id, f_name, sec_name, third_name, l_name, birth_date, governorate FROM users WHERE id IN (?, ?)', [uidStr, '${m.uid}']);
+        final uidNoZero = '${m.uid}';
+        final uidPad9 = uidNoZero.padLeft(9, '0');
+        final uRows = await _db!.rawQuery(
+          'SELECT id, f_name, sec_name, third_name, l_name, birth_date, governorate FROM users WHERE id IN (?, ?, ?)',
+          [m.uid, uidPad9, uidNoZero],
+        );
         final u = uRows.isNotEmpty ? uRows.first : <String, dynamic>{};
         final fullName = [u['f_name'], u['sec_name'], u['third_name'], u['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
         Uint8List? dbPhoto;
         if (canPhoto) {
           final iRows = await _db!.rawQuery(
-            'SELECT image FROM user_images WHERE user_id IN (?, ?) AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1',
-            [m.uid, uidStr],
+            'SELECT image FROM user_images WHERE user_id IN (?, ?, ?) AND length(image) > 100 ORDER BY length(image) DESC LIMIT 1',
+            [m.uid, uidPad9, uidNoZero],
           );
           if (iRows.isNotEmpty) {
             dbPhoto = OfflineFaceService.normalizeDbImageBytes(iRows.first['image']);
@@ -751,7 +755,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         enriched.add({
           'faceNum': faceItem.faceNum,
           'qCrop': faceItem.cropPng,
-          'uid': u['id'] ?? uidStr,
+          'uid': u['id'] ?? uidPad9,
           'pct': m.similarityPct,
           'name': fullName.isEmpty ? 'غير مسجل بالأسماء' : fullName,
           'birth': (u['birth_date'] ?? '').toString(),
@@ -851,6 +855,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await _matchIdsList(ids, sourceLabel: 'لصق مباشر لأرقام الهوية');
     }
   }
+
   Future<void> _exportExcel() async {
     if (_visibleRows.isEmpty) return;
     final excel = xl.Excel.createExcel();
@@ -951,10 +956,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
     Uint8List? photoBytes;
     if (perms['view_photo'] == true && await _ensureDbReady() && uid.isNotEmpty) {
-      final uidInt = int.tryParse(uid) ?? -1;
+      final uidRaw = uid.trim();
+      final uidInt = int.tryParse(uidRaw) ?? -1;
+      final uidPad9 = uidRaw.padLeft(9, '0');
+      final uidNoZero = uidInt > 0 ? '$uidInt' : uidRaw;
       final imgs = await _db!.rawQuery(
-        'SELECT image FROM user_images WHERE user_id IN (?, ?) AND length(image) > 200 ORDER BY length(image) DESC LIMIT 1',
-        [uidInt, uid],
+        'SELECT image FROM user_images WHERE user_id IN (?, ?, ?) AND length(image) > 100 ORDER BY length(image) DESC LIMIT 1',
+        [uidInt, uidPad9, uidNoZero],
       );
       if (imgs.isNotEmpty) {
         photoBytes = OfflineFaceService.normalizeDbImageBytes(imgs.first['image']);
