@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -20,6 +21,14 @@ String sha256Hex(String input) {
 String hmacSha256Upper(String key, String message) {
   final hmac = Hmac(sha256, utf8.encode(key));
   return hmac.convert(utf8.encode(message)).toString().toUpperCase();
+}
+
+Future<void> applyScreenSecurity(bool preventScreenshot) async {
+  if (!Platform.isAndroid) return;
+  try {
+    const channel = MethodChannel('com.abdelal.civilregistry/security');
+    await channel.invokeMethod('setSecureScreen', {'enable': preventScreenshot});
+  } catch (_) {}
 }
 
 Future<String> getDeviceMachineCode() async {
@@ -155,7 +164,6 @@ class SecurityManager {
     }
   }
 }
-
 class ActivityLogger {
   static Future<void> initTable(Database db) async {
     await db.execute('''
@@ -174,6 +182,7 @@ class ActivityLogger {
     await db.execute('CREATE INDEX IF NOT EXISTS idx_logs_user ON activity_logs(username);');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_logs_type ON activity_logs(action_type);');
   }
+
   static Future<void> log({
     required Database? db,
     required String username,
@@ -217,7 +226,10 @@ class AppConfigManager {
         if (users.containsKey('admin')) {
           final adminPerms = Map<String, dynamic>.from(users['admin']['perms'] ?? {});
           adminPerms['view_logs'] = true;
+          adminPerms['prevent_screenshot'] = false;
           users['admin']['perms'] = adminPerms;
+          users['admin']['query_limit'] = 0;
+          users['admin']['queries_used'] = users['admin']['queries_used'] ?? 0;
           data['users'] = users;
         }
         return;
@@ -233,6 +245,8 @@ class AppConfigManager {
           'password': sha256Hex('8883277'),
           'role': 'admin',
           'display_name': 'المدير العام (المالك)',
+          'query_limit': 0,
+          'queries_used': 0,
           'perms': {
             'view_photo': true,
             'view_details': true,
@@ -241,12 +255,15 @@ class AppConfigManager {
             'export_data': true,
             'face_search': true,
             'view_logs': true,
+            'prevent_screenshot': false,
           },
         },
         'user1': {
           'password': sha256Hex('1234'),
           'role': 'user',
           'display_name': 'موظف استعلامات',
+          'query_limit': 100,
+          'queries_used': 0,
           'perms': {
             'view_photo': false,
             'view_details': false,
@@ -255,6 +272,7 @@ class AppConfigManager {
             'export_data': false,
             'face_search': false,
             'view_logs': false,
+            'prevent_screenshot': true,
           },
         },
       },
