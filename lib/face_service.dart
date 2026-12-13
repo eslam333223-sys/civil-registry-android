@@ -96,17 +96,28 @@ class OfflineFaceService {
       }
     }
 
-    if ((sliced[0] == 0xFF && sliced[1] == 0xD8) ||
-        (sliced[0] == 0x89 && sliced[1] == 0x50 && sliced[2] == 0x4E && sliced[3] == 0x47)) {
-      return sliced;
-    }
-
+    // Re-encode via Dart image decoder to repair truncated JPEGs (equivalent to PIL LOAD_TRUNCATED_IMAGES)
     try {
       final decoded = img.decodeImage(sliced);
       if (decoded != null) {
         return Uint8List.fromList(img.encodePng(decoded));
       }
     } catch (_) {}
+
+    if (sliced[0] == 0xFF && sliced[1] == 0xD8) {
+      final patched = Uint8List(sliced.length + 2);
+      patched.setAll(0, sliced);
+      patched[sliced.length] = 0xFF;
+      patched[sliced.length + 1] = 0xD9;
+      try {
+        final decoded2 = img.decodeImage(patched);
+        if (decoded2 != null) {
+          return Uint8List.fromList(img.encodePng(decoded2));
+        }
+      } catch (_) {}
+      return patched;
+    }
+
     return sliced;
   }
 
@@ -177,21 +188,25 @@ class OfflineFaceService {
   }
 
   img.Image _alignFace112(img.Image fullImg, Face face) {
-    final lEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
-    final rEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
-    final nose = face.landmarks[FaceLandmarkType.noseBase]?.position;
-    final lMouth = face.landmarks[FaceLandmarkType.leftMouth]?.position;
-    final rMouth = face.landmarks[FaceLandmarkType.rightMouth]?.position;
+    final pLeftEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
+    final pRightEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
+    final pNose = face.landmarks[FaceLandmarkType.noseBase]?.position;
+    final pLeftMouth = face.landmarks[FaceLandmarkType.leftMouth]?.position;
+    final pRightMouth = face.landmarks[FaceLandmarkType.rightMouth]?.position;
 
-    if (lEye != null && rEye != null && nose != null && lMouth != null && rMouth != null) {
-      // InsightFace standard 112x112 reference points
-      // Note: MLKit leftEye is subject's left eye (image right side)
+    if (pLeftEye != null && pRightEye != null && pNose != null && pLeftMouth != null && pRightMouth != null) {
+      // Determine image-left eye vs image-right eye dynamically by X coordinate
+      final imgLeftEye = pLeftEye.x < pRightEye.x ? pLeftEye : pRightEye;
+      final imgRightEye = pLeftEye.x < pRightEye.x ? pRightEye : pLeftEye;
+      final imgLeftMouth = pLeftMouth.x < pRightMouth.x ? pLeftMouth : pRightMouth;
+      final imgRightMouth = pLeftMouth.x < pRightMouth.x ? pRightMouth : pLeftMouth;
+
       final src = <(double, double)>[
-        (rEye.x.toDouble(), rEye.y.toDouble()),
-        (lEye.x.toDouble(), lEye.y.toDouble()),
-        (nose.x.toDouble(), nose.y.toDouble()),
-        (rMouth.x.toDouble(), rMouth.y.toDouble()),
-        (lMouth.x.toDouble(), lMouth.y.toDouble()),
+        (imgLeftEye.x.toDouble(), imgLeftEye.y.toDouble()),
+        (imgRightEye.x.toDouble(), imgRightEye.y.toDouble()),
+        (pNose.x.toDouble(), pNose.y.toDouble()),
+        (imgLeftMouth.x.toDouble(), imgLeftMouth.y.toDouble()),
+        (imgRightMouth.x.toDouble(), imgRightMouth.y.toDouble()),
       ];
       const dst = <(double, double)>[
         (38.2946, 51.6963),
@@ -259,16 +274,16 @@ class OfflineFaceService {
   }
   Float32List _runOnnxEmbedding(img.Image faceCrop112) {
     final inputFloats = Float32List(1 * 3 * 112 * 112);
-    int rOff = 0;
+    int bOff = 0;
     int gOff = 112 * 112;
-    int bOff = 2 * 112 * 112;
+    int rOff = 2 * 112 * 112;
 
     for (int y = 0; y < 112; y++) {
       for (int x = 0; x < 112; x++) {
         final px = faceCrop112.getPixel(x, y);
-        inputFloats[rOff++] = (px.r.toDouble() - 127.5) / 127.5;
-        inputFloats[gOff++] = (px.g.toDouble() - 127.5) / 127.5;
         inputFloats[bOff++] = (px.b.toDouble() - 127.5) / 127.5;
+        inputFloats[gOff++] = (px.g.toDouble() - 127.5) / 127.5;
+        inputFloats[rOff++] = (px.r.toDouble() - 127.5) / 127.5;
       }
     }
 
@@ -312,15 +327,18 @@ class OfflineFaceService {
     }
     final fullImg = img.bakeOrientation(decoded);
 
+    final tempFile = File('${Directory.systemTemp.path}/oriented_face_query.jpg');
+    await tempFile.writeAsBytes(img.encodeJpg(fullImg, quality: 95), flush: true);
+
     final detector = FaceDetector(
       options: FaceDetectorOptions(
         performanceMode: FaceDetectorMode.accurate,
         enableLandmarks: true,
-        minFaceSize: 0.06,
+        minFaceSize: 0.05,
       ),
     );
 
-    final inputImage = InputImage.fromFilePath(imagePath);
+    final inputImage = InputImage.fromFilePath(tempFile.path);
     final faces = await detector.processImage(inputImage);
     await detector.close();
 
@@ -334,12 +352,12 @@ class OfflineFaceService {
       final bw = box.width;
       final bh = box.height;
 
-      final x1 = math.max(0, (box.left - bw * 0.15).round());
-      final y1 = math.max(0, (box.top - bh * 0.20).round());
-      final x2 = math.min(fullImg.width, (box.right + bw * 0.15).round());
-      final y2 = math.min(fullImg.height, (box.bottom + bh * 0.15).round());
+      final x1 = math.max(0, (box.left - bw * 0.18).round());
+      final y1 = math.max(0, (box.top - bh * 0.22).round());
+      final x2 = math.min(fullImg.width, (box.right + bw * 0.18).round());
+      final y2 = math.min(fullImg.height, (box.bottom + bh * 0.18).round());
 
-      if (x2 - x1 < 18 || y2 - y1 < 18) continue;
+      if (x2 - x1 < 16 || y2 - y1 < 16) continue;
 
       final previewCrop = img.copyCrop(fullImg, x: x1, y: y1, width: x2 - x1, height: y2 - y1);
       final aligned112 = _alignFace112(fullImg, faces[i]);
@@ -474,7 +492,7 @@ class OfflineFaceService {
     required Float32List queryVec,
     required String faceDataDir,
     int topK = 15,
-    double minSimilarityPct = 23.0,
+    double minSimilarityPct = 26.0,
   }) async {
     return await Isolate.run(() => _searchWorker({
       'queryVec': queryVec,
