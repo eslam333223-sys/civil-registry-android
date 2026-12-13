@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:excel/excel.dart' as xl;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -56,6 +57,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    applyScreenSecurity(false);
     _init();
   }
 
@@ -193,9 +195,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _masterRows = [];
   List<Map<String, dynamic>> _visibleRows = [];
 
-  bool get isAdmin => widget.userInfo['role'] == 'admin';
-  Map<String, dynamic> get perms => Map<String, dynamic>.from(widget.userInfo['perms'] ?? {});
-
+  bool get isAdmin => widget.userInfo['role'] == 'admin' || widget.username == 'admin';
+  Map<String, dynamic> get perms {
+    final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
+    final liveObj = Map<String, dynamic>.from(users[widget.username] ?? widget.userInfo);
+    return Map<String, dynamic>.from(liveObj['perms'] ?? {});
+  }
   final Map<String, String> _govs = const {
     'كل المحافظات': '',
     'شمال غزة': 'شمال غزة',
@@ -218,11 +223,47 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     'من 56 إلى 65 سنة': (56, 65),
     'من 66 إلى 100 سنة': (66, 100),
   };
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _syncUserScreenSecurity();
     _autoConnectDb();
+  }
+
+  Future<void> _syncUserScreenSecurity() async {
+    final blockShot = !isAdmin && (perms['prevent_screenshot'] == true);
+    await applyScreenSecurity(blockShot);
+  }
+
+  Future<bool> _checkAndConsumeQueryQuota() async {
+    if (isAdmin) return true;
+    final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
+    final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
+    final limit = (uObj['query_limit'] as int?) ?? 0;
+    final used = (uObj['queries_used'] as int?) ?? 0;
+
+    if (limit > 0 && used >= limit) {
+      if (mounted) {
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: const Text('انتهى رصيد الاستعلامات', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            content: Text('لقد استنفدت الحد المسموح به من الاستعلامات ($used من $limit).\nيرجى مراجعة المدير لتجديد الرصيد.'),
+            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
+          ),
+        );
+      }
+      return false;
+    }
+
+    uObj['queries_used'] = used + 1;
+    users[widget.username] = uObj;
+    widget.cfg.data['users'] = users;
+    await widget.cfg.save();
+    return true;
   }
 
   @override
@@ -236,8 +277,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) {
       _closeAndLockDb();
-    } else if (state == AppLifecycleState.resumed && (_db == null || !_db!.isOpen) && _dbPath.isNotEmpty) {
-      _openDbFile(_dbPath, logEntry: false);
+    } else if (state == AppLifecycleState.resumed) {
+      _syncUserScreenSecurity();
+      if ((_db == null || !_db!.isOpen) && _dbPath.isNotEmpty) {
+        _openDbFile(_dbPath, logEntry: false);
+      }
     }
   }
 
@@ -349,7 +393,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر فتح قاعدة البيانات: $e')));
     }
   }
-
   Future<void> _closeAndLockDb() async {
     if (_db != null && _db!.isOpen) {
       await _recordActivity('خروج من النظام', 'إغلاق التطبيق نهائياً', 0);
@@ -427,6 +470,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       SnackBar(content: Text(next ? 'تم تفعيل تشفير وحماية ملف القاعدة تلقائياً عند الإغلاق.' : 'تم إلغاء قفل التشفير عن الملف.')),
     );
   }
+
   int? _calcAgeYears(dynamic birthVal, [dynamic deadVal]) {
     DateTime? parseDt(dynamic v) {
       if (v == null) return null;
@@ -479,11 +523,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() => _visibleRows = out);
   }
 
-  Future<void> _executeQuery(String whereSql, List<dynamic> params, {bool alertIfEmpty = false, String logAction = '', String logDetail = ''}) async {
+  Future<void> _executeQuery(String whereSql, List<dynamic> params, {bool alertIfEmpty = false, String logAction = '', String logDetail = '', bool consumeQuota = true}) async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
+    if (consumeQuota && !await _checkAndConsumeQueryQuota()) return;
     setState(() => _busy = true);
     try {
       await _db!.execute('PRAGMA case_sensitive_like = ON;');
@@ -522,7 +567,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     await _executeQuery('u.id = ?', [uid], alertIfEmpty: true, logAction: 'بحث بالهوية', logDetail: 'استعلام برقم الهوية: $uid');
   }
-
   Future<void> _searchByName() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -562,6 +606,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     final nameParts = [_fnameCtrl.text.trim(), _snameCtrl.text.trim(), _tnameCtrl.text.trim(), _lnameCtrl.text.trim()].where((e) => e.isNotEmpty).toList();
     if (nameParts.isEmpty && bVal.isEmpty) {
+      if (!await _checkAndConsumeQueryQuota()) return;
       final res = _selectedGov.isNotEmpty
           ? await _db!.rawQuery('SELECT COUNT(*) AS c FROM users WHERE governorate = ?', [_selectedGov])
           : await _db!.rawQuery('SELECT COUNT(*) AS c FROM users');
@@ -599,6 +644,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
+    if (!await _checkAndConsumeQueryQuota()) return;
     setState(() => _busy = true);
     try {
       final validIds = rawIds.where(RegistryQueries.isValidPalestinianId).toList();
@@ -630,11 +676,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   Future<void> _startFaceSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
       return;
     }
+    if (!await _checkAndConsumeQueryQuota()) return;
     final faceDir = await OfflineFaceService.locateFaceDataDir(_dbPath, (widget.cfg.data['face_index_dir'] ?? '').toString());
     if (faceDir == null) {
       if (!mounted) return;
@@ -726,7 +774,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _showFaceMatchesSheet(List<(DetectedFaceItem, List<FaceMatchResult>)> allMatches, int totalIndexed) async {
     if (!await _ensureDbReady()) return;
     final canPhoto = perms['view_photo'] == true;
@@ -837,7 +884,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   InkWell(
                     onTap: () {
                       Navigator.pop(context);
-                      _executeQuery('u.id = ?', ['${item['uid']}'], logAction: 'بحث بالهوية', logDetail: 'عرض نتيجة الوجه: ${item['uid']}');
+                      _executeQuery('u.id = ?', ['${item['uid']}'], logAction: 'بحث بالهوية', logDetail: 'عرض نتيجة الوجه: ${item['uid']}', consumeQuota: false);
                     },
                     child: const Text('فتح', style: TextStyle(color: Color(0xFF38BDF8), decoration: TextDecoration.underline, fontSize: 12)),
                   ),
@@ -864,6 +911,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
   Future<void> _importExcelIds() async {
     final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
     if (res == null || res.files.single.path == null) return;
@@ -913,7 +961,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final excel = xl.Excel.createExcel();
     final sheet = excel['النتائج'];
     excel.delete('Sheet1');
-    final canDetails = perms['view_details'] == true;
+    final canDetails = isAdmin || perms['view_details'] == true;
     sheet.appendRow([
       xl.TextCellValue('#'),
       xl.TextCellValue('الهوية'),
@@ -952,134 +1000,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await f.writeAsBytes(bytes, flush: true);
     await _recordActivity('تصدير Excel', 'تصدير (${_visibleRows.length}) سجل إلى Excel', _visibleRows.length);
     await Share.shareXFiles([XFile(f.path)], text: 'نتائج استعلام السجل المدني');
-  }
-  Future<void> _showFamilySheet(String uid, String fullName) async {
-    if (!await _ensureDbReady()) return;
-    final rels = await _db!.rawQuery('''
-      SELECT r.type, u2.id, u2.f_name, u2.sec_name, u2.third_name, u2.l_name, u2.birth_date, u2.marital_status, u2.dead_date
-      FROM relations r LEFT JOIN users u2 ON u2.id = r.id_2
-      WHERE r.id_1 = ? AND r.id_2 != ? LIMIT 50
-    ''', [uid, uid]);
-    await _recordActivity('عرض أفراد العائلة', 'عرض شجرة عائلة: $fullName (هوية: $uid)', rels.length);
-    if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0F172A),
-      builder: (_) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.7,
-        builder: (_, sc) => ListView(
-          controller: sc,
-          padding: const EdgeInsets.all(14),
-          children: [
-            Text('أفراد الأسرة لـ: $fullName ($uid)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
-            const Divider(),
-            if (rels.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('لا توجد علاقات عائلية مسجلة.')),
-            ...rels.map((m) {
-              final rName = [m['f_name'], m['sec_name'], m['third_name'], m['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
-              final rid = (m['id'] ?? '').toString();
-              return Card(
-                color: const Color(0xFF1E293B),
-                child: ListTile(
-                  title: Text('${m['type'] ?? 'قريب'}: $rName'),
-                  subtitle: Text('الهوية: $rid  |  الميلاد: ${m['birth_date'] ?? '-'}'),
-                  trailing: rid.isNotEmpty
-                      ? ElevatedButton(
-                          onPressed: () {
-                            Navigator.pop(context);
-                            _executeQuery('u.id = ?', [rid], logAction: 'بحث بالهوية', logDetail: 'فتح فرد من العائلة: $rid');
-                          },
-                          child: const Text('فتح'),
-                        )
-                      : null,
-                ),
-              );
-            }),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showPersonDetails(Map<String, dynamic> r) async {
-    final uid = (r['id'] ?? '').toString();
-    final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
-    Uint8List? photoBytes;
-    if (perms['view_photo'] == true && await _ensureDbReady() && uid.isNotEmpty) {
-      final uidRaw = uid.trim();
-      final uidInt = int.tryParse(uidRaw) ?? -1;
-      final uidPad9 = uidRaw.padLeft(9, '0');
-      final uidNoZero = uidInt > 0 ? '$uidInt' : uidRaw;
-      final imgs = await _db!.rawQuery(
-        'SELECT image FROM user_images WHERE user_id IN (?, ?, ?) AND length(image) > 100 ORDER BY length(image) DESC LIMIT 1',
-        [uidInt, uidPad9, uidNoZero],
-      );
-      if (imgs.isNotEmpty) {
-        photoBytes = OfflineFaceService.normalizeDbImageBytes(imgs.first['image']);
-      }
-    }
-    if (!mounted) return;
-    final canDetails = perms['view_details'] == true;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFF1E293B),
-      builder: (_) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (photoBytes != null) ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(photoBytes, width: 130, height: 160, fit: BoxFit.cover)),
-            const SizedBox(height: 10),
-            Text(fullName.isEmpty ? 'غير مسجل' : fullName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
-            Text('الهوية: $uid', style: const TextStyle(fontSize: 15, color: Color(0xFFFBBF24))),
-            if (canDetails) ...[
-              const SizedBox(height: 8),
-              Text('الميلاد: ${r['birth_date'] ?? '-'}  |  العمر: ${_calcAgeYears(r['birth_date'], r['dead_date']) ?? '-'} سنة'),
-              Text('اسم الأم: ${r['CI_MOTHER_ARB'] ?? '-'}  |  المحافظة: ${r['governorate'] ?? '-'}'),
-              Text('الحالة: ${r['marital_status'] ?? '-'}  |  أفراد الأسرة: ${r['fam_cnt'] ?? 0}'),
-            ],
-            const SizedBox(height: 12),
-            if (perms['view_relations'] == true && fullName.isNotEmpty)
-              ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.pop(context);
-                  _showFamilySheet(uid, fullName);
-                },
-                icon: const Icon(Icons.family_restroom),
-                label: const Text('عرض أفراد العائلة'),
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmAndExit() async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E293B),
-        title: const Text('تأكيد الخروج', style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold)),
-        content: const Text('هل تريد الخروج من البرنامج وإغلاق قاعدة البيانات بأمان؟'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
-            child: const Text('نعم، خروج'),
-          ),
-        ],
-      ),
-    );
-    if (yes == true) {
-      await _closeAndLockDb();
-      exit(0);
-    }
   }
   @override
   Widget build(BuildContext context) {
@@ -1124,9 +1044,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             if (isAdmin)
               PopupMenuButton<String>(
-                onSelected: (v) {
+                onSelected: (v) async {
                   if (v == 'perms') {
-                    Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity)));
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity)));
+                    _syncUserScreenSecurity();
+                    if (mounted) setState(() {});
                   }
                   if (v == 'db') _pickDbFile();
                   if (v == 'face_dir') _pickFaceIndexDir();
@@ -1204,18 +1126,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         spacing: 6,
                         runSpacing: 4,
                         children: [
-                          if (perms['face_search'] == true)
+                          if (isAdmin || perms['face_search'] == true)
                             ActionChip(
                               avatar: const Icon(Icons.face, size: 16, color: Colors.white),
                               backgroundColor: const Color(0xFF9333EA),
                               label: const Text('بحث بالصورة (وجه)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                               onPressed: _startFaceSearch,
                             ),
-                          if (perms['bulk_search'] == true) ...[
+                          if (isAdmin || perms['bulk_search'] == true) ...[
                             ActionChip(label: const Text('كشف Excel'), onPressed: _importExcelIds),
                             ActionChip(label: const Text('لصق أرقام'), onPressed: _pasteIdsDialog),
                           ],
-                          if (perms['export_data'] == true) ActionChip(label: const Text('تصدير Excel'), onPressed: _exportExcel),
+                          if (isAdmin || perms['export_data'] == true) ActionChip(label: const Text('تصدير Excel'), onPressed: _exportExcel),
                           ActionChip(
                             label: const Text('مسح'),
                             onPressed: () {
@@ -1263,7 +1185,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       onTap: () => _showPersonDetails(r),
                       leading: CircleAvatar(backgroundColor: ok ? Colors.green : Colors.red, child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontSize: 12))),
                       title: Text(ok ? fullName : bStr, style: TextStyle(fontWeight: FontWeight.bold, color: ok ? Colors.white : Colors.amberAccent)),
-                      subtitle: Text('الهوية: ${r['id']}  |  ${perms['view_details'] == true ? "الميلاد: $bStr | ${r['governorate'] ?? ''}" : "***"}'),
+                      subtitle: Text('الهوية: ${r['id']}  |  ${(isAdmin || perms['view_details'] == true) ? "الميلاد: $bStr | ${r['governorate'] ?? ''}" : "***"}'),
                     ),
                   );
                 },
