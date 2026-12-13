@@ -45,6 +45,7 @@ jobs:
           if kt_files:
               kt_code = """package com.abdelal.civilregistry.civil_registry_app
 
+          import android.os.SystemClock
           import android.view.WindowManager
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
@@ -63,6 +64,8 @@ jobs:
                               window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                           }
                           result.success(true)
+                      } else if (call.method == "getUptimeMs") {
+                          result.success(SystemClock.elapsedRealtime())
                       } else {
                           result.notImplemented()
                       }
