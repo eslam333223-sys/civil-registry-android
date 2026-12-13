@@ -242,7 +242,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
     final limit = (uObj['query_limit'] as int?) ?? 0;
-    final used = (uObj['queries_used'] as int?) ?? 0;
+
+    final now = DateTime.now();
+    final todayStr = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final lastDate = (uObj['last_query_date'] ?? '').toString();
+
+    int used = (uObj['queries_used'] as int?) ?? 0;
+
+    // تجديد الحصة تلقائياً عند دخول يوم جديد
+    if (lastDate != todayStr) {
+      used = 0;
+      uObj['last_query_date'] = todayStr;
+      uObj['queries_used'] = 0;
+    }
 
     if (limit > 0 && used >= limit) {
       if (mounted) {
@@ -250,8 +262,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           context: context,
           builder: (ctx) => AlertDialog(
             backgroundColor: const Color(0xFF1E293B),
-            title: const Text('انتهى رصيد الاستعلامات', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
-            content: Text('لقد استنفدت الحد المسموح به من الاستعلامات ($used من $limit).\nيرجى مراجعة المدير لتجديد الرصيد.'),
+            title: const Text('انتهت الحصة اليومية للاستعلامات', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
+            content: Text('لقد استنفدت الحد اليومي المسموح به من الاستعلامات ($used من $limit).\nسيتم تجديد الحصة تلقائياً غداً، أو يمكنك مراجعة المدير.'),
             actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
           ),
         );
@@ -260,12 +272,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     uObj['queries_used'] = used + 1;
+    uObj['last_query_date'] = todayStr;
     users[widget.username] = uObj;
     widget.cfg.data['users'] = users;
     await widget.cfg.save();
     return true;
   }
-
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
