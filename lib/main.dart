@@ -1001,6 +1001,187 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _recordActivity('تصدير Excel', 'تصدير (${_visibleRows.length}) سجل إلى Excel', _visibleRows.length);
     await Share.shareXFiles([XFile(f.path)], text: 'نتائج استعلام السجل المدني');
   }
+    void _copyField(String label, String val) {
+    if (val.isEmpty || val == '-') return;
+    Clipboard.setData(ClipboardData(text: val));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تم نسخ $label: $val'), duration: const Duration(seconds: 1)));
+  }
+
+  Future<void> _showFamilySheet(String uid, String fullName) async {
+    if (!await _ensureDbReady()) return;
+    final rels = await _db!.rawQuery('''
+      SELECT r.type, u2.id, u2.f_name, u2.sec_name, u2.third_name, u2.l_name, u2.birth_date, u2.marital_status, u2.dead_date
+      FROM relations r LEFT JOIN users u2 ON u2.id = r.id_2
+      WHERE r.id_1 = ? AND r.id_2 != ? LIMIT 50
+    ''', [uid, uid]);
+    await _recordActivity('عرض أفراد العائلة', 'عرض شجرة عائلة: $fullName (هوية: $uid)', rels.length);
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      builder: (_) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        builder: (_, sc) => ListView(
+          controller: sc,
+          padding: const EdgeInsets.all(14),
+          children: [
+            Text('أفراد الأسرة لـ: $fullName ($uid)', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+            const Divider(),
+            if (rels.isEmpty) const Padding(padding: EdgeInsets.all(20), child: Text('لا توجد علاقات عائلية مسجلة.')),
+            ...rels.map((m) {
+              final rName = [m['f_name'], m['sec_name'], m['third_name'], m['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
+              final rid = (m['id'] ?? '').toString();
+              return Card(
+                color: const Color(0xFF1E293B),
+                child: ListTile(
+                  title: Text('${m['type'] ?? 'قريب'}: $rName'),
+                  subtitle: Text('الهوية: $rid  |  الميلاد: ${m['birth_date'] ?? '-'}'),
+                  trailing: rid.isNotEmpty
+                      ? ElevatedButton(
+                          onPressed: () {
+                            Navigator.pop(context);
+                            _executeQuery('u.id = ?', [rid], logAction: 'بحث بالهوية', logDetail: 'فتح فرد من العائلة: $rid', consumeQuota: false);
+                          },
+                          child: const Text('فتح'),
+                        )
+                      : null,
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showPersonDetails(Map<String, dynamic> r) async {
+    final uid = (r['id'] ?? '').toString();
+    final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
+    final bDate = (r['birth_date'] ?? '').toString();
+    Uint8List? photoBytes;
+    if ((isAdmin || perms['view_photo'] == true) && await _ensureDbReady() && uid.isNotEmpty) {
+      final uidRaw = uid.trim();
+      final uidInt = int.tryParse(uidRaw) ?? -1;
+      final uidPad9 = uidRaw.padLeft(9, '0');
+      final uidNoZero = uidInt > 0 ? '$uidInt' : uidRaw;
+      final imgs = await _db!.rawQuery(
+        'SELECT image FROM user_images WHERE user_id IN (?, ?, ?) AND length(image) > 100 ORDER BY length(image) DESC LIMIT 1',
+        [uidInt, uidPad9, uidNoZero],
+      );
+      if (imgs.isNotEmpty) {
+        photoBytes = OfflineFaceService.normalizeDbImageBytes(imgs.first['image']);
+      }
+    }
+    if (!mounted) return;
+    final canDetails = isAdmin || perms['view_details'] == true;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1E293B),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (photoBytes != null) ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.memory(photoBytes, width: 130, height: 160, fit: BoxFit.cover)),
+            const SizedBox(height: 10),
+            Text(fullName.isEmpty ? 'غير مسجل' : fullName, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+            Text('الهوية: $uid', style: const TextStyle(fontSize: 15, color: Color(0xFFFBBF24))),
+            if (canDetails) ...[
+              const SizedBox(height: 8),
+              Text('الميلاد: ${bDate.isEmpty ? '-' : bDate}  |  العمر: ${_calcAgeYears(r['birth_date'], r['dead_date']) ?? '-'} سنة'),
+              Text('اسم الأم: ${r['CI_MOTHER_ARB'] ?? '-'}  |  المحافظة: ${r['governorate'] ?? '-'}'),
+              Text('الحالة: ${r['marital_status'] ?? '-'}  |  أفراد الأسرة: ${r['fam_cnt'] ?? 0}'),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: [
+                if (fullName.isNotEmpty)
+                  ActionChip(
+                    avatar: const Icon(Icons.copy, size: 15),
+                    label: const Text('نسخ الاسم', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _copyField('الاسم', fullName),
+                  ),
+                if (uid.isNotEmpty)
+                  ActionChip(
+                    avatar: const Icon(Icons.copy, size: 15),
+                    label: const Text('نسخ الهوية', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _copyField('رقم الهوية', uid),
+                  ),
+                if (bDate.isNotEmpty && bDate != '-')
+                  ActionChip(
+                    avatar: const Icon(Icons.copy, size: 15),
+                    label: const Text('نسخ الميلاد', style: TextStyle(fontSize: 12)),
+                    onPressed: () => _copyField('تاريخ الميلاد', bDate),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.share, size: 15, color: Colors.greenAccent),
+                  label: const Text('مشاركة', style: TextStyle(fontSize: 12)),
+                  onPressed: () {
+                    final buf = StringBuffer()
+                      ..writeln('الاسم: ${fullName.isEmpty ? '-' : fullName}')
+                      ..writeln('رقم الهوية: $uid')
+                      ..writeln('تاريخ الميلاد: ${bDate.isEmpty ? '-' : bDate}');
+                    if (canDetails) {
+                      buf
+                        ..writeln('اسم الأم: ${r['CI_MOTHER_ARB'] ?? '-'}')
+                        ..writeln('المحافظة: ${r['governorate'] ?? '-'}')
+                        ..writeln('الحالة الاجتماعية: ${r['marital_status'] ?? '-'}');
+                    }
+                    Share.share(buf.toString().trim());
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if ((isAdmin || perms['view_relations'] == true) && fullName.isNotEmpty)
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.pop(context);
+                  _showFamilySheet(uid, fullName);
+                },
+                icon: const Icon(Icons.family_restroom),
+                label: const Text('عرض أفراد العائلة'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmAndExit() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('تأكيد الخروج', style: TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold)),
+        content: const Text('هل تريد الخروج من البرنامج وإغلاق قاعدة البيانات بأمان؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء', style: TextStyle(color: Colors.white70)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFDC2626), foregroundColor: Colors.white),
+            child: const Text('نعم، خروج'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true) {
+      await _closeAndLockDb();
+      exit(0);
+    }
+  }
+  
   @override
   Widget build(BuildContext context) {
     int matched = 0, review = 0, notFound = 0;
