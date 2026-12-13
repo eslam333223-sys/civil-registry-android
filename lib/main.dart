@@ -1004,9 +1004,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
-  @override
-  Widget build(BuildContext context) {
       Future<void> _confirmAndExit() async {
     final yes = await showDialog<bool>(
       context: context,
@@ -1032,6 +1029,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       exit(0);
     }
   }
+
+  @override
+  Widget build(BuildContext context) {
     int matched = 0, review = 0, notFound = 0;
     for (final r in _masterRows) {
       final fn = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
