@@ -388,17 +388,17 @@ class _PermissionsPageState extends State<PermissionsPage> {
                       )),
                   if (_selectedUser != 'admin') ...[
                     const Divider(),
-                    const Text('تحديد عدد مرات الاستعلام المسموح بها:', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24), fontSize: 13)),
+                    const Text('تحديد الحصة اليومية للاستعلامات (تتجدد كل 24 ساعة):', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24), fontSize: 13)),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
                       value: _limitChoice,
                       decoration: const InputDecoration(isDense: true, filled: true, fillColor: Color(0xFF0F172A)),
                       items: const [
                         DropdownMenuItem(value: '0', child: Text('لا حدود (غير محدود)')),
-                        DropdownMenuItem(value: '50', child: Text('50 استعلام')),
-                        DropdownMenuItem(value: '100', child: Text('100 استعلام')),
-                        DropdownMenuItem(value: '200', child: Text('200 استعلام')),
-                        DropdownMenuItem(value: '500', child: Text('500 استعلام')),
+                        DropdownMenuItem(value: '50', child: Text('50 استعلام يومياً')),
+                        DropdownMenuItem(value: '100', child: Text('100 استعلام يومياً')),
+                        DropdownMenuItem(value: '200', child: Text('200 استعلام يومياً')),
+                        DropdownMenuItem(value: '500', child: Text('500 استعلام يومياً')),
                         DropdownMenuItem(value: 'CUSTOM', child: Text('تحديد يدوي (أدخل العدد)')),
                       ],
                       onChanged: (v) {
@@ -410,14 +410,14 @@ class _PermissionsPageState extends State<PermissionsPage> {
                       TextField(
                         controller: _customLimitCtrl,
                         keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'أدخل الحد الأقصى للاستعلامات يدوياً', isDense: true),
+                        decoration: const InputDecoration(labelText: 'أدخل الحد اليومي للاستعلامات يدوياً', isDense: true),
                       ),
                     ],
                     const SizedBox(height: 8),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text('المستهلك حالياً: $usedCnt / ${limitCnt == 0 ? "∞" : limitCnt}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                        Text('المستهلك اليوم: $usedCnt / ${limitCnt == 0 ? "∞" : limitCnt}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
                         TextButton.icon(
                           onPressed: _resetUserCounter,
                           icon: const Icon(Icons.refresh, size: 16, color: Color(0xFF38BDF8)),
