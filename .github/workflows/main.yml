@@ -21,7 +21,7 @@ jobs:
       - name: Create Flutter Android Structure
         run: |
           flutter create --platforms=android --project-name civil_registry_app --org com.abdelal.civilregistry .
-      - name: Configure Android Permissions & Security
+      - name: Configure Android Permissions & Screen Security
         run: |
           python3 -c '
           manifest = "android/app/src/main/AndroidManifest.xml"
@@ -39,6 +39,39 @@ jobs:
           txt = txt.replace("android:label=\"civil_registry_app\"", "android:label=\"استعلام سجل مدني\"")
           with open(manifest, "w", encoding="utf-8") as f:
               f.write(txt)
+
+          import glob
+          kt_files = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
+          if kt_files:
+              kt_code = """package com.abdelal.civilregistry.civil_registry_app
+
+          import android.view.WindowManager
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity: FlutterActivity() {
+              private val CHANNEL = "com.abdelal.civilregistry/security"
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+                      if (call.method == "setSecureScreen") {
+                          val enable = call.argument<Boolean>("enable") ?: false
+                          if (enable) {
+                              window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                          } else {
+                              window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                          }
+                          result.success(true)
+                      } else {
+                          result.notImplemented()
+                      }
+                  }
+              }
+          }
+          """
+              with open(kt_files[0], "w", encoding="utf-8") as f:
+                  f.write(kt_code)
           '
       - name: Get Dependencies & Build APK
         run: |
@@ -50,4 +83,3 @@ jobs:
         with:
           name: civil-registry-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-
