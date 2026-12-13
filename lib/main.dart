@@ -766,52 +766,104 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     if (!mounted) return;
+    final grouped = <int, List<Map<String, dynamic>>>{};
+    for (final item in enriched) {
+      final fNum = item['faceNum'] as int;
+      grouped.putIfAbsent(fNum, () => []).add(item);
+    }
+
+    final listWidgets = <Widget>[
+      Text(
+        'نتائج التعرف على الوجه (${enriched.length} مطابقة من أصل $totalIndexed)',
+        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+      ),
+      const SizedBox(height: 8),
+    ];
+
+    for (final entry in grouped.entries) {
+      final fNum = entry.key;
+      final list = entry.value;
+      final qCrop = list.first['qCrop'] as Uint8List;
+
+      listWidgets.add(
+        Container(
+          margin: const EdgeInsets.only(top: 10, bottom: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0284C7),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: Colors.white,
+                child: Text('$fNum', style: const TextStyle(color: Color(0xFF0284C7), fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Image.memory(qCrop, width: 36, height: 42, fit: BoxFit.cover),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'الصورة رقم $fNum  (${list.length} نتائج مطابقة)',
+                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      for (final item in list) {
+        final pct = item['pct'] as double;
+        final color = pct >= 60 ? Colors.greenAccent : (pct >= 45 ? Colors.amberAccent : Colors.white70);
+        listWidgets.add(
+          Card(
+            color: const Color(0xFF1E293B),
+            margin: const EdgeInsets.symmetric(vertical: 3),
+            child: ListTile(
+              leading: item['photo'] != null
+                  ? ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(item['photo'] as Uint8List, width: 48, height: 58, fit: BoxFit.cover))
+                  : ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(item['qCrop'] as Uint8List, width: 48, height: 58, fit: BoxFit.cover)),
+              title: Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              subtitle: Text('صورة #$fNum | هوية: ${item['uid']}\nميلاد: ${item['birth']} | ${item['gov']}', style: const TextStyle(fontSize: 11)),
+              trailing: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text('${pct.toStringAsFixed(1)}%', style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 14)),
+                  InkWell(
+                    onTap: () {
+                      Navigator.pop(context);
+                      _executeQuery('u.id = ?', ['${item['uid']}'], logAction: 'بحث بالهوية', logDetail: 'عرض نتيجة الوجه: ${item['uid']}');
+                    },
+                    child: const Text('فتح', style: TextStyle(color: Color(0xFF38BDF8), decoration: TextDecoration.underline, fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+    }
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF0F172A),
       builder: (_) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.85,
+        initialChildSize: 0.88,
         builder: (_, sc) => ListView(
           controller: sc,
           padding: const EdgeInsets.all(12),
-          children: [
-            Text('نتائج التعرف على الوجه (${enriched.length} مطابقة من أصل $totalIndexed)', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
-            const Divider(),
-            ...enriched.map((item) {
-              final pct = item['pct'] as double;
-              final color = pct >= 60 ? Colors.greenAccent : (pct >= 45 ? Colors.amberAccent : Colors.white70);
-              return Card(
-                color: const Color(0xFF1E293B),
-                child: ListTile(
-                  leading: item['photo'] != null
-                      ? ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(item['photo'] as Uint8List, width: 48, height: 58, fit: BoxFit.cover))
-                      : ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(item['qCrop'] as Uint8List, width: 48, height: 58, fit: BoxFit.cover)),
-                  title: Text(item['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  subtitle: Text('وجه #${item['faceNum']} | هوية: ${item['uid']}\nميلاد: ${item['birth']} | ${item['gov']}', style: const TextStyle(fontSize: 11)),
-                  trailing: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text('${pct.toStringAsFixed(1)}%', style: TextStyle(fontWeight: FontWeight.bold, color: color, fontSize: 14)),
-                      InkWell(
-                        onTap: () {
-                          Navigator.pop(context);
-                          _executeQuery('u.id = ?', ['${item['uid']}'], logAction: 'بحث بالهوية', logDetail: 'عرض نتيجة الوجه: ${item['uid']}');
-                        },
-                        child: const Text('فتح', style: TextStyle(color: Color(0xFF38BDF8), decoration: TextDecoration.underline, fontSize: 12)),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }),
-          ],
+          children: listWidgets,
         ),
       ),
     );
   }
-
   Future<void> _importExcelIds() async {
     final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
     if (res == null || res.files.single.path == null) return;
@@ -852,6 +904,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (ids != null && ids.isNotEmpty) {
+      await _matchIdsList(ids, sourceLabel: 'لصق مباشر لأرقام الهوية');
+    }
+  }
+
   Future<void> _exportExcel() async {
     if (_visibleRows.isEmpty) return;
     final excel = xl.Excel.createExcel();
@@ -897,7 +953,95 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await _recordActivity('تصدير Excel', 'تصدير (${_visibleRows.length}) سجل إلى Excel', _visibleRows.length);
     await Share.shareXFiles([XFile(f.path)], text: 'نتائج استعلام السجل المدني');
   }
+  Future<void> _importExcelIds() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
+    if (res == null || res.files.single.path == null) return;
+    final bytes = await File(res.files.single.path!).readAsBytes();
+    final excel = xl.Excel.decodeBytes(bytes);
+    final rawIds = <String>[];
+    for (final table in excel.tables.keys) {
+      for (final row in excel.tables[table]!.rows) {
+        if (row.isNotEmpty && row.first?.value != null) {
+          final v = row.first!.value.toString().trim();
+          if (v.isNotEmpty) rawIds.add(v);
+        }
+      }
+      break;
+    }
+    if (rawIds.isNotEmpty) {
+      await _matchIdsList(rawIds, sourceLabel: 'ملف: ${res.files.single.name}', actionName: 'استيراد كشف Excel');
+    }
+  }
 
+  Future<void> _pasteIdsDialog() async {
+    final ctrl = TextEditingController();
+    final ids = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('لصق أرقام هوية للمطابقة'),
+        content: TextField(controller: ctrl, maxLines: 8, decoration: const InputDecoration(hintText: 'ألصق أرقام الهوية هنا (كل رقم في سطر)')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          ElevatedButton(
+            onPressed: () {
+              final list = ctrl.text.split(RegExp(r'[\s,;]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+              Navigator.pop(ctx, list);
+            },
+            child: const Text('مطابقة الآن'),
+          ),
+        ],
+      ),
+    );
+    if (ids != null && ids.isNotEmpty) {
+      await _matchIdsList(ids, sourceLabel: 'لصق مباشر لأرقام الهوية');
+    }
+  }
+
+  Future<void> _exportExcel() async {
+    if (_visibleRows.isEmpty) return;
+    final excel = xl.Excel.createExcel();
+    final sheet = excel['النتائج'];
+    excel.delete('Sheet1');
+    final canDetails = perms['view_details'] == true;
+    sheet.appendRow([
+      xl.TextCellValue('#'),
+      xl.TextCellValue('الهوية'),
+      xl.TextCellValue('الحالة'),
+      xl.TextCellValue('اسم الشخص'),
+      xl.TextCellValue('تاريخ الميلاد'),
+      xl.TextCellValue('العمر'),
+      xl.TextCellValue('اسم الأم'),
+      xl.TextCellValue('الحالة الاجتماعية'),
+      xl.TextCellValue('أفراد الأسرة'),
+      xl.TextCellValue('المحافظة'),
+    ]);
+    for (int i = 0; i < _visibleRows.length; i++) {
+      final r = _visibleRows[i];
+      final fullName = [r['f_name'], r['sec_name'], r['third_name'], r['l_name']].where((e) => e != null && e.toString().isNotEmpty).join(' ');
+      final bStr = (r['birth_date'] ?? '').toString();
+      final status = fullName.isNotEmpty ? 'تمت المطابقة' : (bStr.contains('خاطئ') ? bStr : 'غير موجود');
+      final ageY = _calcAgeYears(r['birth_date'], r['dead_date'])?.toString() ?? '';
+      sheet.appendRow([
+        xl.TextCellValue('${i + 1}'),
+        xl.TextCellValue((r['id'] ?? '').toString()),
+        xl.TextCellValue(status),
+        xl.TextCellValue(fullName),
+        xl.TextCellValue(canDetails ? bStr : '***'),
+        xl.TextCellValue(canDetails ? ageY : '***'),
+        xl.TextCellValue(canDetails ? (r['CI_MOTHER_ARB'] ?? '').toString() : '***'),
+        xl.TextCellValue(canDetails ? (r['marital_status'] ?? '').toString() : '***'),
+        xl.TextCellValue(canDetails ? (r['fam_cnt'] ?? 0).toString() : '***'),
+        xl.TextCellValue(canDetails ? (r['governorate'] ?? '').toString() : '***'),
+      ]);
+    }
+    final bytes = excel.encode();
+    if (bytes == null) return;
+    final dir = await getTemporaryDirectory();
+    final f = File('${dir.path}/registry_export_${DateTime.now().millisecondsSinceEpoch}.xlsx');
+    await f.writeAsBytes(bytes, flush: true);
+    await _recordActivity('تصدير Excel', 'تصدير (${_visibleRows.length}) سجل إلى Excel', _visibleRows.length);
+    await Share.shareXFiles([XFile(f.path)], text: 'نتائج استعلام السجل المدني');
+  }
   Future<void> _showFamilySheet(String uid, String fullName) async {
     if (!await _ensureDbReady()) return;
     final rels = await _db!.rawQuery('''
@@ -1026,7 +1170,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       exit(0);
     }
   }
-
   @override
   Widget build(BuildContext context) {
     int matched = 0, review = 0, notFound = 0;
