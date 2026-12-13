@@ -1047,7 +1047,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
+ onPopInvoked: (didPop) {
         if (!didPop) {
           _confirmAndExit();
         }
