@@ -149,7 +149,6 @@ class _LicenseGatePageState extends State<LicenseGatePage> {
     );
   }
 }
-
 class PermissionsPage extends StatefulWidget {
   final AppConfigManager cfg;
   final Future<void> Function(String action, String details, int count) onLog;
@@ -165,6 +164,8 @@ class _PermissionsPageState extends State<PermissionsPage> {
   final _newPassCtrl = TextEditingController();
   final _newNameCtrl = TextEditingController();
   final _editPassCtrl = TextEditingController();
+  final _customLimitCtrl = TextEditingController();
+  String _limitChoice = '0';
 
   final Map<String, String> _permLabels = const {
     'view_photo': 'السماح بعرض الصورة الشخصية لصاحب الهوية',
@@ -174,12 +175,29 @@ class _PermissionsPageState extends State<PermissionsPage> {
     'export_data': 'السماح بتصدير النتائج إلى Excel',
     'face_search': 'السماح بالبحث بالصورة (التعرف على الوجه)',
     'view_logs': 'السماح بالدخول إلى سجل الحركات ومراقبة العمليات',
+    'prevent_screenshot': 'منع التقاط الشاشة وتسجيل الفيديو لهذا المستخدم',
   };
+
   @override
   void initState() {
     super.initState();
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     _selectedUser = users.keys.isNotEmpty ? users.keys.first : 'admin';
+    _syncLimitUi();
+  }
+
+  void _syncLimitUi() {
+    final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
+    final uObj = Map<String, dynamic>.from(users[_selectedUser] ?? {});
+    final lim = (uObj['query_limit'] as int?) ?? 0;
+    const presets = ['0', '50', '100', '200', '500'];
+    if (presets.contains('$lim')) {
+      _limitChoice = '$lim';
+      _customLimitCtrl.clear();
+    } else {
+      _limitChoice = 'CUSTOM';
+      _customLimitCtrl.text = '$lim';
+    }
   }
 
   Future<void> _addUser() async {
@@ -199,7 +217,11 @@ class _PermissionsPageState extends State<PermissionsPage> {
       'password': sha256Hex(p),
       'role': 'user',
       'display_name': dn,
-      'perms': {for (final k in _permLabels.keys) k: false},
+      'query_limit': 100,
+      'queries_used': 0,
+      'perms': {
+        for (final k in _permLabels.keys) k: (k == 'prevent_screenshot'),
+      },
     };
     widget.cfg.data['users'] = users;
     await widget.cfg.save();
@@ -207,7 +229,10 @@ class _PermissionsPageState extends State<PermissionsPage> {
     _newUserCtrl.clear();
     _newPassCtrl.clear();
     _newNameCtrl.clear();
-    setState(() => _selectedUser = u);
+    setState(() {
+      _selectedUser = u;
+      _syncLimitUi();
+    });
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تمت إضافة المستخدم ($dn) بنجاح.')));
   }
@@ -223,7 +248,23 @@ class _PermissionsPageState extends State<PermissionsPage> {
     widget.cfg.data['users'] = users;
     await widget.cfg.save();
     await widget.onLog('إدارة الصلاحيات', 'حذف المستخدم: $removed', 1);
-    setState(() => _selectedUser = users.keys.first);
+    setState(() {
+      _selectedUser = users.keys.first;
+      _syncLimitUi();
+    });
+  }
+
+  Future<void> _resetUserCounter() async {
+    final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
+    final uObj = Map<String, dynamic>.from(users[_selectedUser] ?? {});
+    uObj['queries_used'] = 0;
+    users[_selectedUser] = uObj;
+    widget.cfg.data['users'] = users;
+    await widget.cfg.save();
+    await widget.onLog('إدارة الصلاحيات', 'تصفير عداد الاستعلامات للمستخدم: $_selectedUser', 1);
+    setState(() {});
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تصفير عداد الاستعلامات بنجاح.')));
   }
 
   Future<void> _saveUserChanges() async {
@@ -232,8 +273,17 @@ class _PermissionsPageState extends State<PermissionsPage> {
     final perms = Map<String, dynamic>.from(uObj['perms'] ?? {});
     if (_selectedUser == 'admin') {
       for (final k in _permLabels.keys) {
-        perms[k] = true;
+        perms[k] = (k != 'prevent_screenshot');
       }
+      uObj['query_limit'] = 0;
+    } else {
+      int finalLimit = 0;
+      if (_limitChoice == 'CUSTOM') {
+        finalLimit = int.tryParse(_customLimitCtrl.text.trim()) ?? 0;
+      } else {
+        finalLimit = int.tryParse(_limitChoice) ?? 0;
+      }
+      uObj['query_limit'] = finalLimit < 0 ? 0 : finalLimit;
     }
     uObj['perms'] = perms;
     final newPw = _editPassCtrl.text.trim();
@@ -245,16 +295,17 @@ class _PermissionsPageState extends State<PermissionsPage> {
     widget.cfg.data['users'] = users;
     await widget.cfg.save();
     final note = newPw.isNotEmpty ? ' (مع تغيير كلمة المرور)' : '';
-    await widget.onLog('إدارة الصلاحيات', 'تعديل صلاحيات المستخدم: $_selectedUser$note', 1);
+    await widget.onLog('إدارة الصلاحيات', 'تعديل صلاحيات وحدود المستخدم: $_selectedUser$note', 1);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الصلاحيات والتعديلات بنجاح.')));
   }
-
   @override
   Widget build(BuildContext context) {
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     final currentObj = Map<String, dynamic>.from(users[_selectedUser] ?? {});
     final currentPerms = Map<String, dynamic>.from(currentObj['perms'] ?? {});
+    final usedCnt = (currentObj['queries_used'] as int?) ?? 0;
+    final limitCnt = (currentObj['query_limit'] as int?) ?? 0;
 
     return Scaffold(
       appBar: AppBar(title: const Text('إدارة المستخدمين والصلاحيات')),
@@ -307,7 +358,12 @@ class _PermissionsPageState extends State<PermissionsPage> {
                           isExpanded: true,
                           items: users.keys.map((k) => DropdownMenuItem(value: k, child: Text('$k (${users[k]['display_name'] ?? k})'))).toList(),
                           onChanged: (v) {
-                            if (v != null) setState(() => _selectedUser = v);
+                            if (v != null) {
+                              setState(() {
+                                _selectedUser = v;
+                                _syncLimitUi();
+                              });
+                            }
                           },
                         ),
                       ),
@@ -318,7 +374,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                   const Divider(),
                   ..._permLabels.entries.map((e) => SwitchListTile(
                         title: Text(e.value, style: const TextStyle(fontSize: 13)),
-                        value: _selectedUser == 'admin' ? true : (currentPerms[e.key] == true),
+                        value: _selectedUser == 'admin' ? (e.key != 'prevent_screenshot') : (currentPerms[e.key] == true),
                         onChanged: _selectedUser == 'admin'
                             ? null
                             : (val) {
@@ -330,7 +386,47 @@ class _PermissionsPageState extends State<PermissionsPage> {
                                 });
                               },
                       )),
-                  const SizedBox(height: 8),
+                  if (_selectedUser != 'admin') ...[
+                    const Divider(),
+                    const Text('تحديد عدد مرات الاستعلام المسموح بها:', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24), fontSize: 13)),
+                    const SizedBox(height: 6),
+                    DropdownButtonFormField<String>(
+                      value: _limitChoice,
+                      decoration: const InputDecoration(isDense: true, filled: true, fillColor: Color(0xFF0F172A)),
+                      items: const [
+                        DropdownMenuItem(value: '0', child: Text('لا حدود (غير محدود)')),
+                        DropdownMenuItem(value: '50', child: Text('50 استعلام')),
+                        DropdownMenuItem(value: '100', child: Text('100 استعلام')),
+                        DropdownMenuItem(value: '200', child: Text('200 استعلام')),
+                        DropdownMenuItem(value: '500', child: Text('500 استعلام')),
+                        DropdownMenuItem(value: 'CUSTOM', child: Text('تحديد يدوي (أدخل العدد)')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _limitChoice = v);
+                      },
+                    ),
+                    if (_limitChoice == 'CUSTOM') ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _customLimitCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'أدخل الحد الأقصى للاستعلامات يدوياً', isDense: true),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('المستهلك حالياً: $usedCnt / ${limitCnt == 0 ? "∞" : limitCnt}', style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                        TextButton.icon(
+                          onPressed: _resetUserCounter,
+                          icon: const Icon(Icons.refresh, size: 16, color: Color(0xFF38BDF8)),
+                          label: const Text('تصفير العداد', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const Divider(),
                   TextField(
                     controller: _editPassCtrl,
                     decoration: const InputDecoration(labelText: 'كلمة مرور جديدة (اتركها فارغة لعدم التغيير)', isDense: true),
