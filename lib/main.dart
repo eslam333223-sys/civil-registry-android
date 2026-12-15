@@ -162,6 +162,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   Database? _db;
   String _dbPath = '';
+  String _faceDir = '';
   bool _dbLocked = false;
   bool _busy = false;
   String _statusText = 'جاري البحث عن قاعدة البيانات...';
@@ -264,34 +265,39 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
-  Future<void> _requestAllFilesPermission() async {
-    if (!Platform.isAndroid) return;
-    if (!await Permission.manageExternalStorage.isGranted) {
-      await Permission.manageExternalStorage.request();
+  Future<bool> _ensureStoragePermission() async {
+    if (!Platform.isAndroid) return true;
+    if (await Permission.manageExternalStorage.isGranted) return true;
+
+    final status = await Permission.manageExternalStorage.request();
+    if (status.isGranted) return true;
+
+    if (!mounted) return false;
+    final goSettings = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مطلوب صلاحية الوصول للملفات'),
+        content: const Text(
+          'لقراءة قاعدة البيانات الكبيرة ومجلد فهرسة الوجوه من ذاكرة الهاتف مباشرة، يرجى تفعيل خيار "السماح بالوصول لإدارة جميع الملفات" من الإعدادات.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('فتح الإعدادات')),
+        ],
+      ),
+    );
+    if (goSettings == true) {
+      await openAppSettings();
     }
-    if (!await Permission.storage.isGranted) {
-      await Permission.storage.request();
-    }
+    return await Permission.manageExternalStorage.isGranted;
   }
 
   Future<void> _autoFindAndConnectDb() async {
-    await _requestAllFilesPermission();
+    await _ensureStoragePermission();
     final saved = (widget.cfg.data['db_path'] ?? '').toString();
-    if (saved.isNotEmpty && await File(saved).exists()) {
+    if (saved.isNotEmpty && await File(saved).exists() && await File(saved).length() > 10240) {
       await _openDatabasePath(saved, isAuto: true);
       return;
-    }
-
-    final candidates = <String>[
-      '/storage/emulated/0/Download/database.db',
-      '/storage/emulated/0/Documents/database.db',
-      '/storage/emulated/0/database.db',
-    ];
-    for (final c in candidates) {
-      if (await File(c).exists()) {
-        await _openDatabasePath(c, isAuto: true);
-        return;
-      }
     }
 
     final dirsToScan = <Directory>[
@@ -304,26 +310,90 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
         await for (final entity in d.list(followLinks: false)) {
           if (entity is File && entity.path.toLowerCase().endsWith('.db')) {
-            await _openDatabasePath(entity.path, isAuto: true);
-            return;
+            final sz = await entity.length();
+            if (sz > 10240) {
+              await _openDatabasePath(entity.path, isAuto: true);
+              return;
+            }
           }
         }
       } catch (_) {}
     }
 
     if (!mounted) return;
-    setState(() => _statusText = 'لم يتم العثور على قاعدة بيانات تلقائياً — اضغط "اختيار القاعدة"');
+    setState(() => _statusText = 'يرجى الضغط على "اختيار القاعدة" وتحديد ملف قاعدة البيانات');
   }
 
   Future<void> _pickDatabaseFile() async {
-    await _requestAllFilesPermission();
-    final res = await FilePicker.platform.pickFiles(type: FileType.any);
+    await _ensureStoragePermission();
+    final res = await FilePicker.platform.pickFiles(type: FileType.any, withData: false, withReadStream: false);
     if (res == null || res.files.single.path == null) return;
-    await _openDatabasePath(res.files.single.path!, isAuto: false);
+
+    String chosenPath = res.files.single.path!;
+    final fileName = res.files.single.name;
+
+    if (chosenPath.contains('/cache/') && fileName.isNotEmpty) {
+      final directCandidates = [
+        '/storage/emulated/0/Download/$fileName',
+        '/storage/emulated/0/Documents/$fileName',
+        '/storage/emulated/0/$fileName',
+      ];
+      for (final c in directCandidates) {
+        if (await File(c).exists()) {
+          chosenPath = c;
+          break;
+        }
+      }
+    }
+
+    await _openDatabasePath(chosenPath, isAuto: false);
+  }
+
+  Future<void> _linkFaceIndexFolder() async {
+    await _ensureStoragePermission();
+    String? selectedDir = await FilePicker.platform.getDirectoryPath(dialogTitle: 'اختر مجلد face_index_data');
+
+    if (selectedDir == null) {
+      final fRes = await FilePicker.platform.pickFiles(dialogTitle: 'اختر ملف faces.index داخل المجلد', type: FileType.any);
+      if (fRes != null && fRes.files.single.path != null) {
+        selectedDir = File(fRes.files.single.path!).parent.path;
+      }
+    }
+    if (selectedDir == null) return;
+
+    final verified = await OfflineFaceService.locateFaceDataDir(_dbPath, selectedDir);
+    if (verified == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Colors.redAccent,
+          content: Text('المجلد المختار لا يحتوي على ملفات الفهرسة (faces.index و faces_ids.npy)!'),
+        ),
+      );
+      return;
+    }
+
+    _faceDir = verified;
+    widget.cfg.data['face_index_dir'] = verified;
+    await widget.cfg.save();
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: const Color(0xFF16A34A),
+        content: Text('تم ربط مجلد فهرسة الوجوه بنجاح:\n$verified'),
+      ),
+    );
   }
 
   Future<void> _openDatabasePath(String path, {required bool isAuto}) async {
     try {
+      final f = File(path);
+      if (!await f.exists() || await f.length() < 4096) {
+        setState(() => _statusText = 'ملف القاعدة غير صالح أو فارغ!');
+        return;
+      }
+
       if (_db != null && _db!.isOpen) {
         await _db!.close();
         _db = null;
@@ -340,11 +410,35 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      _db = await openDatabase(path, readOnly: false);
+      final testDb = await openDatabase(path, readOnly: false);
+      final tblCheck = await testDb.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
+      if (tblCheck.isEmpty) {
+        await testDb.close();
+        setState(() => _statusText = 'خطأ: الملف المختار لا يحتوي على جدول السجل المدني (users)!');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Colors.redAccent,
+              content: Text('الملف المختار لا يحتوي على جدول users! تأكد من تفعيل صلاحية الوصول للملفات واختيار القاعدة الصحيحة.'),
+            ),
+          );
+        }
+        return;
+      }
+
+      _db = testDb;
       await ActivityLogger.initTable(_db!);
       _userColumns = null;
       _photoColumn = null;
       await _detectSchema();
+
+      final autoFace = await OfflineFaceService.locateFaceDataDir(path, (widget.cfg.data['face_index_dir'] ?? '').toString());
+      if (autoFace != null) {
+        _faceDir = autoFace;
+        widget.cfg.data['face_index_dir'] = autoFace;
+        await widget.cfg.save();
+      }
+
       setState(() => _statusText = 'متصل: ${p.basename(path)}');
       await _recordActivity('تسجيل دخول', 'فتح قاعدة البيانات: ${p.basename(path)}', 0);
     } catch (e) {
@@ -448,6 +542,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   Future<void> _executeSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -472,16 +567,13 @@ class _HomeScreenState extends State<HomeScreen> {
       final parts = rawId.split(RegExp(r'[\s,،;\n\r\t]+')).map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
       final validIds = <int>[];
       for (final pItem in parts) {
-        if (pItem.length == 9 && int.tryParse(pItem) != null) {
-          if (RegistryQueries.isValidPalestinianId(pItem)) {
-            validIds.add(int.parse(pItem));
-          }
-        } else if (int.tryParse(pItem) != null) {
-          validIds.add(int.parse(pItem));
+        final digits = pItem.replaceAll(RegExp(r'\D'), '');
+        if (digits.isNotEmpty && int.tryParse(digits) != null) {
+          validIds.add(int.parse(digits));
         }
       }
       if (validIds.isEmpty) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('رقم الهوية المدخل غير صحيح!')));
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أدخل أرقام هوية صحيحة!')));
         return;
       }
       final placeholders = List.filled(validIds.length, '?').join(',');
@@ -548,6 +640,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _statusText = 'تم العثور على ${mapped.length} نتيجة';
       });
       await _recordActivity(actionType, detailParts.join(' | '), mapped.length);
+      if (mapped.isEmpty && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا توجد نتائج مطابقة في قاعدة البيانات.')));
+      }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ استعلام: $e')));
     } finally {
@@ -833,9 +928,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final faceDir = await OfflineFaceService.locateFaceDataDir(_dbPath, (widget.cfg.data['face_index_dir'] ?? '').toString());
     if (faceDir == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مجلد face_index_data!')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مجلد face_index_data! اضغط على زر "ربط فهرسة الوجوه" لتحديده.')));
       return;
     }
+    _faceDir = faceDir;
     widget.cfg.data['face_index_dir'] = faceDir;
     await widget.cfg.save();
 
@@ -915,9 +1011,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final faceDir = await OfflineFaceService.locateFaceDataDir(_dbPath, (widget.cfg.data['face_index_dir'] ?? '').toString());
     if (faceDir == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مجلد face_index_data!')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على مجلد face_index_data! اضغط على زر "ربط فهرسة الوجوه" لتحديده.')));
       return;
     }
+    _faceDir = faceDir;
     widget.cfg.data['face_index_dir'] = faceDir;
     await widget.cfg.save();
 
@@ -1162,6 +1259,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final usedQ = (liveUser['queries_used'] as int?) ?? 0;
     final limQ = (liveUser['query_limit'] as int?) ?? 0;
     final quotaBadge = isAdmin ? '' : (limQ > 0 ? ' | الحصة: $usedQ/$limQ' : ' | الحصة: ∞');
+    final faceLinked = _faceDir.isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(
@@ -1214,6 +1312,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Row(
                     children: [
                       ActionChip(avatar: const Icon(Icons.folder_open, size: 16), label: const Text('اختيار القاعدة'), onPressed: _pickDatabaseFile),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        avatar: Icon(faceLinked ? Icons.check_circle : Icons.face_retouching_natural, size: 16, color: faceLinked ? Colors.greenAccent : Colors.cyanAccent),
+                        label: Text(faceLinked ? 'فهرسة الوجوه مربوطة' : 'ربط فهرسة الوجوه'),
+                        onPressed: _linkFaceIndexFolder,
+                      ),
                       const SizedBox(width: 6),
                       if (isAdmin) ...[
                         ActionChip(
