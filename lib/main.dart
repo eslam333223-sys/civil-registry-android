@@ -185,13 +185,13 @@ class _HomeScreenState extends State<HomeScreen> {
   bool get isAdmin => widget.username == 'admin' || widget.userObj['role'] == 'admin';
   Map<String, dynamic> get perms => Map<String, dynamic>.from(widget.userObj['perms'] ?? {});
   String get displayName => (widget.userObj['display_name'] ?? widget.username).toString();
+
   @override
   void initState() {
     super.initState();
     applyScreenSecurity(isAdmin ? false : (perms['prevent_screenshot'] == true));
     _autoFindAndConnectDb();
   }
-
   Future<void> _recordActivity(String actionType, String details, int count) async {
     await ActivityLogger.log(
       db: _db,
@@ -201,6 +201,56 @@ class _HomeScreenState extends State<HomeScreen> {
       details: details,
       resultsCount: count,
     );
+  }
+
+  void _copyToClipboard(String text, String label) {
+    final clean = text.trim();
+    if (clean.isEmpty || clean == '-') return;
+    Clipboard.setData(ClipboardData(text: clean));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        backgroundColor: const Color(0xFF0F766E),
+        content: Text('تم نسخ $label: $clean'),
+      ),
+    );
+  }
+
+  Future<void> _sharePersonRecord(Map<String, dynamic> row, {List<Map<String, dynamic>>? familyRows}) async {
+    final fullName = '${row['f_name'] ?? ''} ${row['sec_name'] ?? ''} ${row['third_name'] ?? ''} ${row['l_name'] ?? ''}'.trim();
+    final uid = (row['id'] ?? '-').toString();
+    final gov = (row['governorate'] ?? '-').toString();
+    final famCnt = (row['fam_cnt'] ?? 1).toString();
+
+    final sb = StringBuffer();
+    sb.writeln('📋 *بيانات السجل المدني*');
+    sb.writeln('━━━━━━━━━━━━━━');
+    sb.writeln('👤 *الاسم الكامل:* $fullName');
+    sb.writeln('🆔 *رقم الهوية:* $uid');
+    sb.writeln('📍 *المحافظة:* $gov');
+    sb.writeln('👨‍👩‍👧‍👦 *عدد أفراد الأسرة:* $famCnt');
+
+    if (isAdmin || perms['view_details'] == true) {
+      sb.writeln('📅 *تاريخ الميلاد:* ${row['birth_date'] ?? '-'}');
+      sb.writeln('👩 *اسم الأم:* ${row['CI_MOTHER_ARB'] ?? '-'}');
+      sb.writeln('💍 *الحالة الاجتماعية:* ${row['marital_status'] ?? '-'}');
+      if ((row['dead_date'] ?? '').toString().isNotEmpty) {
+        sb.writeln('🕊️ *تاريخ الوفاة:* ${row['dead_date']}');
+      }
+    }
+
+    if (familyRows != null && familyRows.isNotEmpty && (isAdmin || perms['view_relations'] == true)) {
+      sb.writeln('━━━━━━━━━━━━━━');
+      sb.writeln('🌳 *الأقارب والعائلة (${familyRows.length}):*');
+      for (final fr in familyRows) {
+        final rName = '${fr['f_name'] ?? ''} ${fr['sec_name'] ?? ''} ${fr['third_name'] ?? ''} ${fr['l_name'] ?? ''}'.trim();
+        sb.writeln('• ${fr['type'] ?? 'قريب'}: $rName (هوية: ${fr['id'] ?? '-'} | ميلاد: ${fr['birth_date'] ?? '-'})');
+      }
+    }
+
+    await Share.share(sb.toString().trim(), subject: 'بيانات: $fullName');
   }
 
   Future<bool> _checkAndConsumeQueryQuota({int count = 1}) async {
@@ -291,7 +341,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return await Permission.manageExternalStorage.isGranted;
   }
-
   Future<List<File>> _scanDeviceDbFiles() async {
     final found = <File>[];
     final seen = <String>{};
@@ -440,6 +489,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
   Future<void> _linkFaceIndexFolder() async {
     await _ensureStoragePermission();
     final autoFound = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
@@ -694,6 +744,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   Future<void> _executeSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -801,6 +852,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+
   Future<void> _showPersonDetails(Map<String, dynamic> row) async {
     if (!await _ensureDbReady()) return;
     final uid = row['id'];
@@ -823,6 +875,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (!mounted) return;
     final fullName = '${row['f_name'] ?? ''} ${row['sec_name'] ?? ''} ${row['third_name'] ?? ''} ${row['l_name'] ?? ''}'.trim();
+    final birthDateStr = (row['birth_date'] ?? '-').toString();
 
     await showModalBottomSheet(
       context: context,
@@ -842,6 +895,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 12),
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (photoBytes != null && photoBytes.isNotEmpty)
                   ClipRRect(
@@ -856,24 +910,102 @@ class _HomeScreenState extends State<HomeScreen> {
                   )
                 else
                   const CircleAvatar(radius: 36, child: Icon(Icons.person, size: 40)),
-                const SizedBox(width: 14),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(fullName, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SelectableText(
+                              fullName,
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => _copyToClipboard(fullName, 'الاسم'),
+                            icon: const Icon(Icons.copy, size: 18, color: Color(0xFF38BDF8)),
+                            tooltip: 'نسخ الاسم',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(4),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 4),
-                      SelectableText('رقم الهوية: $uid', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SelectableText(
+                              'رقم الهوية: $uid',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => _copyToClipboard('$uid', 'رقم الهوية'),
+                            icon: const Icon(Icons.copy, size: 18, color: Color(0xFFFBBF24)),
+                            tooltip: 'نسخ الهوية',
+                            constraints: const BoxConstraints(),
+                            padding: const EdgeInsets.all(4),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
                       Text('المحافظة: ${row['governorate'] ?? '-'}', style: const TextStyle(color: Colors.white70)),
                     ],
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => _copyToClipboard('$uid', 'رقم الهوية'),
+                  icon: const Icon(Icons.badge_outlined, size: 16),
+                  label: const Text('نسخ الهوية', style: TextStyle(fontSize: 12)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _copyToClipboard(fullName, 'الاسم'),
+                  icon: const Icon(Icons.person_outline, size: 16),
+                  label: const Text('نسخ الاسم', style: TextStyle(fontSize: 12)),
+                ),
+                if (isAdmin || perms['view_details'] == true)
+                  OutlinedButton.icon(
+                    onPressed: () => _copyToClipboard(birthDateStr, 'تاريخ الميلاد'),
+                    icon: const Icon(Icons.cake_outlined, size: 16),
+                    label: const Text('نسخ الميلاد', style: TextStyle(fontSize: 12)),
+                  ),
+                ElevatedButton.icon(
+                  onPressed: () => _sharePersonRecord(row, familyRows: familyRows),
+                  icon: const Icon(Icons.share, size: 17),
+                  label: const Text('مشاركة النتيجة', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                ),
+              ],
+            ),
             if (isAdmin || perms['view_details'] == true) ...[
               const Divider(height: 24),
-              Text('تاريخ الميلاد: ${row['birth_date'] ?? '-'}', style: const TextStyle(fontSize: 14)),
-              Text('اسم الأم: ${row['CI_MOTHER_ARB'] ?? '-'}', style: const TextStyle(fontSize: 14)),
+              Row(
+                children: [
+                  Expanded(
+                    child: SelectableText('تاريخ الميلاد: $birthDateStr', style: const TextStyle(fontSize: 14)),
+                  ),
+                  IconButton(
+                    onPressed: () => _copyToClipboard(birthDateStr, 'تاريخ الميلاد'),
+                    icon: const Icon(Icons.copy, size: 18, color: Colors.white70),
+                    tooltip: 'نسخ تاريخ الميلاد',
+                    constraints: const BoxConstraints(),
+                    padding: const EdgeInsets.all(4),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              SelectableText('اسم الأم: ${row['CI_MOTHER_ARB'] ?? '-'}', style: const TextStyle(fontSize: 14)),
+              const SizedBox(height: 4),
               Text('الحالة الاجتماعية: ${row['marital_status'] ?? '-'}', style: const TextStyle(fontSize: 14)),
               if ((row['dead_date'] ?? '').toString().isNotEmpty)
                 Text('تاريخ الوفاة: ${row['dead_date']}', style: const TextStyle(fontSize: 14, color: Colors.redAccent)),
@@ -913,6 +1045,11 @@ class _HomeScreenState extends State<HomeScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: Text('${fr['type'] ?? 'قريب'}: $relName', style: const TextStyle(fontWeight: FontWeight.bold)),
                   subtitle: Text('هوية: ${fr['id'] ?? '-'}  |  ميلاد: ${fr['birth_date'] ?? '-'}  |  ${fr['marital_status'] ?? ''}'),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.share, size: 18, color: Color(0xFF22C55E)),
+                    tooltip: 'مشاركة بيانات القريب',
+                    onPressed: () => _sharePersonRecord(fr),
+                  ),
                   onTap: () async {
                     final targetId = fr['id'];
                     if (targetId == null) return;
@@ -1223,7 +1360,6 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _startVideoFaceSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -1485,6 +1621,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                               ),
                               subtitle: Text('هوية: ${r['id']} • مواليد: ${r['birth_date'] ?? '-'} • ${r['governorate'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.share, size: 20, color: Color(0xFF22C55E)),
+                                tooltip: 'مشاركة النتيجة',
+                                onPressed: () => _sharePersonRecord(r),
+                              ),
                               onTap: () {
                                 Navigator.pop(ctx);
                                 _showPersonDetails(r);
@@ -1517,6 +1658,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _results = [];
     });
   }
+
   @override
   Widget build(BuildContext context) {
     final usersMap = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
@@ -1737,18 +1879,135 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(height: 6),
                   ..._results.map((r) {
                     final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+                    final uidStr = '${r['id'] ?? ''}';
+                    final birthStr = '${r['birth_date'] ?? '-'}';
                     return Card(
                       color: const Color(0xFF1E293B),
                       margin: const EdgeInsets.symmetric(vertical: 4),
-                      child: ListTile(
-                        title: Text(fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 14)),
-                        subtitle: Text(
-                          'هوية: ${r['id']}  |  ${r['governorate'] ?? '-'}  |  أفراد: ${r['fam_cnt'] ?? 1}'
-                          '${(isAdmin || perms['view_details'] == true) ? '\nميلاد: ${r['birth_date'] ?? '-'}  |  الأم: ${r['CI_MOTHER_ARB'] ?? '-'}' : ''}',
-                          style: const TextStyle(fontSize: 12),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              onTap: () => _showPersonDetails(r),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          fullName,
+                                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 14),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'هوية: $uidStr  |  ${r['governorate'] ?? '-'}  |  أفراد: ${r['fam_cnt'] ?? 1}'
+                                          '${(isAdmin || perms['view_details'] == true) ? '\nميلاد: $birthStr  |  الأم: ${r['CI_MOTHER_ARB'] ?? '-'}' : ''}',
+                                          style: const TextStyle(fontSize: 12, color: Colors.white70),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(Icons.chevron_left, color: Colors.white54),
+                                ],
+                              ),
+                            ),
+                            const Divider(height: 12, color: Colors.white12),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  InkWell(
+                                    onTap: () => _copyToClipboard(uidStr, 'رقم الهوية'),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: Colors.amber.withOpacity(0.4)),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.copy, size: 13, color: Color(0xFFFBBF24)),
+                                          SizedBox(width: 4),
+                                          Text('نسخ الهوية', style: TextStyle(fontSize: 11, color: Color(0xFFFBBF24))),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  InkWell(
+                                    onTap: () => _copyToClipboard(fullName, 'الاسم'),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF0F172A),
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.copy, size: 13, color: Color(0xFF38BDF8)),
+                                          SizedBox(width: 4),
+                                          Text('نسخ الاسم', style: TextStyle(fontSize: 11, color: Color(0xFF38BDF8))),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  if (isAdmin || perms['view_details'] == true) ...[
+                                    const SizedBox(width: 6),
+                                    InkWell(
+                                      onTap: () => _copyToClipboard(birthStr, 'تاريخ الميلاد'),
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF0F172A),
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(color: Colors.white24),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(Icons.copy, size: 13, color: Colors.white70),
+                                            SizedBox(width: 4),
+                                            Text('نسخ الميلاد', style: TextStyle(fontSize: 11, color: Colors.white70)),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 6),
+                                  InkWell(
+                                    onTap: () => _sharePersonRecord(r),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF16A34A),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(Icons.share, size: 13, color: Colors.white),
+                                          SizedBox(width: 4),
+                                          Text('مشاركة', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                        trailing: const Icon(Icons.chevron_left),
-                        onTap: () => _showPersonDetails(r),
                       ),
                     );
                   }),
