@@ -30,6 +30,7 @@ Future<void> applyScreenSecurity(bool preventScreenshot) async {
     await channel.invokeMethod('setSecureScreen', {'enable': preventScreenshot});
   } catch (_) {}
 }
+
 Future<int> getDeviceElapsedMs() async {
   if (!Platform.isAndroid) return 0;
   try {
@@ -40,6 +41,7 @@ Future<int> getDeviceElapsedMs() async {
     return 0;
   }
 }
+
 Future<String> getDeviceMachineCode() async {
   final parts = <String>[];
   try {
@@ -232,15 +234,23 @@ class AppConfigManager {
       try {
         data = Map<String, dynamic>.from(jsonDecode(raw));
         final users = Map<String, dynamic>.from(data['users'] ?? {});
+        for (final entry in users.entries) {
+          final uObj = Map<String, dynamic>.from(entry.value ?? {});
+          final uPerms = Map<String, dynamic>.from(uObj['perms'] ?? {});
+          uPerms.putIfAbsent('video_search', () => entry.key == 'admin');
+          uObj['perms'] = uPerms;
+          users[entry.key] = uObj;
+        }
         if (users.containsKey('admin')) {
           final adminPerms = Map<String, dynamic>.from(users['admin']['perms'] ?? {});
           adminPerms['view_logs'] = true;
+          adminPerms['video_search'] = true;
           adminPerms['prevent_screenshot'] = false;
           users['admin']['perms'] = adminPerms;
           users['admin']['query_limit'] = 0;
           users['admin']['queries_used'] = users['admin']['queries_used'] ?? 0;
-          data['users'] = users;
         }
+        data['users'] = users;
         return;
       } catch (_) {}
     }
@@ -263,6 +273,7 @@ class AppConfigManager {
             'bulk_search': true,
             'export_data': true,
             'face_search': true,
+            'video_search': true,
             'view_logs': true,
             'prevent_screenshot': false,
           },
@@ -280,6 +291,7 @@ class AppConfigManager {
             'bulk_search': false,
             'export_data': false,
             'face_search': false,
+            'video_search': false,
             'view_logs': false,
             'prevent_screenshot': true,
           },
@@ -350,3 +362,4 @@ class RegistryQueries {
     ''';
   }
 }
+
