@@ -52,7 +52,7 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _userCtrl = TextEditingController();
+  final _userCtrl = TextEditingController(text: 'admin');
   final _passCtrl = TextEditingController();
   String _err = '';
 
@@ -168,6 +168,8 @@ class _HomeScreenState extends State<HomeScreen> {
   String _statusText = 'جاري البحث عن قاعدة البيانات...';
   List<Map<String, dynamic>> _results = [];
   List<String>? _userColumns;
+  String? _photoTable;
+  String? _photoIdColumn;
   String? _photoColumn;
   final _faceService = OfflineFaceService();
 
@@ -202,11 +204,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<bool> _checkAndConsumeQueryQuota({int count = 1}) async {
-    if (isAdmin) return true;
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
-    final limit = (uObj['query_limit'] as int?) ?? 0;
-    if (limit <= 0) return true;
+    final limit = isAdmin ? 0 : ((uObj['query_limit'] as int?) ?? 0);
 
     final prefs = await SharedPreferences.getInstance();
     final uptimeNow = await getDeviceElapsedMs();
@@ -238,13 +238,13 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    if (elapsed24h) {
+    if (elapsed24h && !isAdmin) {
       used = 0;
       uObj['queries_used'] = 0;
       await prefs.setString(resetKey, '$uptimeNow|$nowEpoch');
     }
 
-    if (used + count > limit) {
+    if (!isAdmin && limit > 0 && used + count > limit) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -440,7 +440,6 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
-
   Future<void> _linkFaceIndexFolder() async {
     await _ensureStoragePermission();
     final autoFound = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
@@ -586,9 +585,6 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
-  String? _photoTable;
-  String? _photoIdColumn;
-
   Future<void> _detectSchema() async {
     if (_db == null) return;
     _photoTable = null;
@@ -698,7 +694,6 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _executeSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى تحديد ملف قاعدة البيانات أولاً.')));
@@ -935,6 +930,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
   Future<void> _openBulkSearchDialog() async {
     if (!await _ensureDbReady()) return;
     final ctrl = TextEditingController();
@@ -1071,6 +1067,105 @@ class _HomeScreenState extends State<HomeScreen> {
     await _recordActivity('تصدير Excel', 'عدد السجلات المصدرة: ${_results.length}', _results.length);
     await Share.shareXFiles([XFile(f.path)], text: 'نتائج استعلام السجل المدني');
   }
+  Future<List<DetectedFaceItem>?> _pickMultipleFacesDialog(List<DetectedFaceItem> faces, String titleText) async {
+    final selectedIndices = <int>{};
+    return await showDialog<List<DetectedFaceItem>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: Text(titleText, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 210,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('اضغط على الوجوه لتحديدها (يمكنك اختيار أكثر من وجه):', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: faces.length,
+                    itemBuilder: (_, i) {
+                      final isSel = selectedIndices.contains(i);
+                      return GestureDetector(
+                        onTap: () {
+                          setDlgState(() {
+                            if (isSel) {
+                              selectedIndices.remove(i);
+                            } else {
+                              selectedIndices.add(i);
+                            }
+                          });
+                        },
+                        child: Container(
+                          width: 105,
+                          margin: const EdgeInsets.only(left: 8),
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: isSel ? const Color(0xFF0F766E) : const Color(0xFF0F172A),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: isSel ? const Color(0xFF22C55E) : Colors.white24, width: isSel ? 2.5 : 1),
+                          ),
+                          child: Column(
+                            children: [
+                              Stack(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(faces[i].cropPng, width: 88, height: 100, fit: BoxFit.cover),
+                                  ),
+                                  Positioned(
+                                    top: 4,
+                                    right: 4,
+                                    child: Icon(
+                                      isSel ? Icons.check_circle : Icons.radio_button_unchecked,
+                                      color: isSel ? const Color(0xFF22C55E) : Colors.white70,
+                                      size: 22,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'وجه #${faces[i].label}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, null), child: const Text('إلغاء')),
+            if (selectedIndices.isNotEmpty)
+              ElevatedButton(
+                onPressed: () {
+                  final sorted = selectedIndices.toList()..sort();
+                  Navigator.pop(ctx, [for (final idx in sorted) faces[idx]]);
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                child: Text('بحث المحدد (${selectedIndices.length})'),
+              ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, faces),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+              child: Text('بحث الكل (${faces.length})'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _startFaceSearch(ImageSource source) async {
     if (!await _ensureDbReady()) {
@@ -1101,33 +1196,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       List<DetectedFaceItem> chosen = faces;
       if (faces.length > 1 && mounted) {
-        final pickRes = await showDialog<List<DetectedFaceItem>>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text('تم اكتشاف ${faces.length} وجوه'),
-            content: SizedBox(
-              width: double.maxFinite,
-              height: 150,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: faces.length,
-                itemBuilder: (_, i) => GestureDetector(
-                  onTap: () => Navigator.pop(ctx, [faces[i]]),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      children: [
-                        ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(faces[i].cropPng, width: 85, height: 95, fit: BoxFit.cover)),
-                        Text('وجه #${faces[i].label}'),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx, faces), child: const Text('بحث الكل'))],
-          ),
-        );
+        final pickRes = await _pickMultipleFacesDialog(faces, 'تم اكتشاف ${faces.length} وجوه في الصورة');
         if (pickRes == null) return;
         chosen = pickRes;
       }
@@ -1135,7 +1204,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final allMatches = <(DetectedFaceItem, List<FaceMatchResult>)>[];
       int totalIndexed = 0;
       for (final f in chosen) {
-        final (matches, tot) = await _faceService.searchInFaissFiles(queryVec: f.embedding, faceDataDir: faceDir, topK: chosen.length == 1 ? 15 : 5);
+        final (matches, tot) = await _faceService.searchInFaissFiles(queryVec: f.embedding, faceDataDir: faceDir, topK: chosen.length == 1 ? 15 : 6);
         totalIndexed = tot;
         allMatches.add((f, matches));
       }
@@ -1236,33 +1305,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       List<DetectedFaceItem> chosen = faces;
       if (faces.length > 1 && mounted) {
-        final pickRes = await showDialog<List<DetectedFaceItem>>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text('تم اكتشاف ${faces.length} وجوه في الفيديو'),
-            content: SizedBox(
-              width: double.maxFinite,
-              height: 155,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemCount: faces.length,
-                itemBuilder: (_, i) => GestureDetector(
-                  onTap: () => Navigator.pop(ctx, [faces[i]]),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      children: [
-                        ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(faces[i].cropPng, width: 85, height: 95, fit: BoxFit.cover)),
-                        Text('وجه #${faces[i].label}', style: const TextStyle(fontSize: 11)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx, faces), child: const Text('بحث الكل'))],
-          ),
-        );
+        final pickRes = await _pickMultipleFacesDialog(faces, 'تم اكتشاف ${faces.length} وجوه في الفيديو');
         if (pickRes == null) return;
         chosen = pickRes;
       }
@@ -1271,7 +1314,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final allMatches = <(DetectedFaceItem, List<FaceMatchResult>)>[];
       int totalIndexed = 0;
       for (final f in chosen) {
-        final (matches, tot) = await _faceService.searchInFaissFiles(queryVec: f.embedding, faceDataDir: faceDir, topK: chosen.length == 1 ? 15 : 5);
+        final (matches, tot) = await _faceService.searchInFaissFiles(queryVec: f.embedding, faceDataDir: faceDir, topK: chosen.length == 1 ? 15 : 6);
         totalIndexed = tot;
         allMatches.add((f, matches));
       }
@@ -1293,26 +1336,39 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
   Future<void> _showFaceMatchesSheet(List<(DetectedFaceItem, List<FaceMatchResult>)> allMatches, int totalIndexed) async {
-    final enriched = <Map<String, dynamic>>[];
-    for (final (faceItem, matches) in allMatches) {
-      for (final m in matches) {
+    final groupedSections = <Map<String, dynamic>>[];
+    final flatRowsForTable = <Map<String, dynamic>>[];
+    int totalCount = 0;
+
+    for (int gIdx = 0; gIdx < allMatches.length; gIdx++) {
+      final (faceItem, matches) = allMatches[gIdx];
+      final sectionItems = <Map<String, dynamic>>[];
+      for (int mIdx = 0; mIdx < matches.length; mIdx++) {
+        final m = matches[mIdx];
         final rows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.uid]);
         final row = rows.isNotEmpty ? Map<String, dynamic>.from(rows.first) : {'id': m.uid, 'f_name': 'غير موجود بالقاعدة'};
         Uint8List? dbPhoto;
         if (isAdmin || perms['view_photo'] == true) {
           dbPhoto = await _fetchPersonPhoto(m.uid);
         }
-        enriched.add({
-          'faceNum': faceItem.faceNum,
-          'faceLabel': faceItem.label,
-          'crop': faceItem.cropPng,
+        sectionItems.add({
+          'rank': mIdx + 1,
           'pct': m.similarityPct,
           'row': row,
           'dbPhoto': dbPhoto,
         });
+        flatRowsForTable.add(row);
+        totalCount++;
       }
+      groupedSections.add({
+        'seqNum': gIdx + 1,
+        'faceItem': faceItem,
+        'items': sectionItems,
+      });
     }
+
     if (!mounted) return;
     await showModalBottomSheet(
       context: context,
@@ -1320,7 +1376,8 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: const Color(0xFF0F172A),
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.85,
+        initialChildSize: 0.88,
+        maxChildSize: 0.96,
         builder: (_, sc) => Column(
           children: [
             Padding(
@@ -1328,10 +1385,15 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Expanded(child: Text('نتائج التعرف على الوجه (${enriched.length}) • المفهرس: $totalIndexed', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)))),
+                  Expanded(
+                    child: Text(
+                      'نتائج التعرف ($totalCount) • وجوه مختارة: ${groupedSections.length} • المفهرس: $totalIndexed',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 13),
+                    ),
+                  ),
                   ElevatedButton(
                     onPressed: () {
-                      setState(() => _results = enriched.map((e) => e['row'] as Map<String, dynamic>).toList());
+                      setState(() => _results = flatRowsForTable);
                       Navigator.pop(ctx);
                     },
                     child: const Text('نقل للجدول'),
@@ -1339,62 +1401,98 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            if (allMatches.isNotEmpty)
-              SizedBox(
-                height: 68,
-                child: ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  itemCount: allMatches.length,
-                  itemBuilder: (_, idx) {
-                    final fItem = allMatches[idx].$1;
-                    return Container(
-                      margin: const EdgeInsets.only(left: 8, bottom: 6),
-                      padding: const EdgeInsets.all(4),
-                      decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(8)),
-                      child: Row(
-                        children: [
-                          ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(fItem.cropPng, width: 42, height: 48, fit: BoxFit.cover)),
-                          const SizedBox(width: 6),
-                          Text('وجه البحث #${fItem.label}', style: const TextStyle(fontSize: 11, color: Colors.amber)),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
             Expanded(
               child: ListView.builder(
                 controller: sc,
-                itemCount: enriched.length,
-                itemBuilder: (_, i) {
-                  final item = enriched[i];
-                  final r = item['row'] as Map<String, dynamic>;
-                  final pct = (item['pct'] as double).toStringAsFixed(1);
-                  final dbPhoto = item['dbPhoto'] as Uint8List?;
-                  final name = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
-                  return Card(
-                    color: const Color(0xFF1E293B),
-                    margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    child: ListTile(
-                      leading: dbPhoto != null && dbPhoto.isNotEmpty
-                          ? ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: Image.memory(
-                                dbPhoto,
-                                width: 48,
-                                height: 56,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const CircleAvatar(child: Icon(Icons.broken_image)),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                itemCount: groupedSections.length,
+                itemBuilder: (_, sIdx) {
+                  final sec = groupedSections[sIdx];
+                  final seqNum = sec['seqNum'] as int;
+                  final fItem = sec['faceItem'] as DetectedFaceItem;
+                  final items = sec['items'] as List<Map<String, dynamic>>;
+
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 14),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF162032),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.45), width: 1.5),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(fItem.cropPng, width: 54, height: 64, fit: BoxFit.cover),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'الصورة رقم $seqNum  (الوجه #${fItem.label})',
+                                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                                  ),
+                                  Text(
+                                    items.isEmpty ? 'لا توجد مطابقات لهذا الوجه' : 'النتائج للصورة رقم $seqNum (${items.length} مطابقة):',
+                                    style: const TextStyle(fontSize: 12, color: Colors.white70),
+                                  ),
+                                ],
                               ),
-                            )
-                          : const CircleAvatar(child: Icon(Icons.person)),
-                      title: Text('$name ($pct%)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                      subtitle: Text('وجه #${item['faceLabel']} • هوية: ${r['id']} • مواليد: ${r['birth_date'] ?? '-'} • ${r['governorate'] ?? ''}', style: const TextStyle(fontSize: 11)),
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _showPersonDetails(r);
-                      },
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 16),
+                        ...items.map((item) {
+                          final rank = item['rank'] as int;
+                          final isTopMatch = rank == 1;
+                          final r = item['row'] as Map<String, dynamic>;
+                          final pct = (item['pct'] as double).toStringAsFixed(1);
+                          final dbPhoto = item['dbPhoto'] as Uint8List?;
+                          final name = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+
+                          return Card(
+                            color: isTopMatch ? const Color(0xFF0F3D3E) : const Color(0xFF1E293B),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              side: BorderSide(color: isTopMatch ? const Color(0xFF22C55E) : Colors.transparent, width: isTopMatch ? 1.5 : 0),
+                            ),
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            child: ListTile(
+                              leading: dbPhoto != null && dbPhoto.isNotEmpty
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Image.memory(
+                                        dbPhoto,
+                                        width: 48,
+                                        height: 56,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => const CircleAvatar(child: Icon(Icons.broken_image)),
+                                      ),
+                                    )
+                                  : const CircleAvatar(child: Icon(Icons.person)),
+                              title: Text(
+                                '${isTopMatch ? "★ المطابقة الأولى: " : "#$rank • "}$name ($pct%)',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                  color: isTopMatch ? const Color(0xFF4ADE80) : Colors.white,
+                                ),
+                              ),
+                              subtitle: Text('هوية: ${r['id']} • مواليد: ${r['birth_date'] ?? '-'} • ${r['governorate'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _showPersonDetails(r);
+                              },
+                            ),
+                          );
+                        }),
+                      ],
                     ),
                   );
                 },
@@ -1424,206 +1522,252 @@ class _HomeScreenState extends State<HomeScreen> {
     final usersMap = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     final liveUser = Map<String, dynamic>.from(usersMap[widget.username] ?? widget.userObj);
     final usedQ = (liveUser['queries_used'] as int?) ?? 0;
-    final limQ = (liveUser['query_limit'] as int?) ?? 0;
-    final quotaBadge = isAdmin ? '' : (limQ > 0 ? ' | الحصة: $usedQ/$limQ' : ' | الحصة: ∞');
+    final limQ = isAdmin ? 0 : ((liveUser['query_limit'] as int?) ?? 0);
+    final remQ = limQ > 0 ? (limQ - usedQ).clamp(0, limQ) : 0;
+    final quotaText = isAdmin
+        ? 'إجمالي الاستعلامات المنفذة: $usedQ | المتبقي: ∞ (غير محدود)'
+        : (limQ > 0
+            ? 'الإجمالي المسموح: $limQ | المستخدم: $usedQ | المتبقي: $remQ'
+            : 'إجمالي الاستعلامات المنفذة: $usedQ | المتبقي: ∞');
     final faceLinked = _faceDir.isNotEmpty;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('نظام الاستعلام والمطابقة', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-            Text('$displayName$quotaBadge • $_statusText', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final exitApp = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: const Text('تأكيد الخروج', style: TextStyle(color: Color(0xFF38BDF8))),
+            content: const Text('هل تريد الخروج من التطبيق؟'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+                child: const Text('نعم، خروج'),
+              ),
+            ],
+          ),
+        );
+        if (exitApp == true) {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('نظام الاستعلام والمطابقة', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+              Text('$displayName • $_statusText', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            ],
+          ),
+          actions: [
+            if (isAdmin || perms['view_logs'] == true)
+              IconButton(
+                icon: const Icon(Icons.history, color: Color(0xFF38BDF8)),
+                tooltip: 'سجل الحركات',
+                onPressed: () async {
+                  if (!await _ensureDbReady()) return;
+                  if (!mounted) return;
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin)));
+                },
+              ),
+            if (isAdmin)
+              IconButton(
+                icon: const Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24)),
+                tooltip: 'إدارة الصلاحيات',
+                onPressed: () {
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity))).then((_) => setState(() {}));
+                },
+              ),
+            IconButton(
+              icon: const Icon(Icons.logout, color: Colors.redAccent),
+              tooltip: 'خروج',
+              onPressed: () async {
+                await _recordActivity('خروج من النظام', 'تسجيل خروج', 0);
+                if (!mounted) return;
+                Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => LoginScreen(cfg: widget.cfg)));
+              },
+            ),
           ],
         ),
-        actions: [
-          if (isAdmin || perms['view_logs'] == true)
-            IconButton(
-              icon: const Icon(Icons.history, color: Color(0xFF38BDF8)),
-              tooltip: 'سجل الحركات',
-              onPressed: () async {
-                if (!await _ensureDbReady()) return;
-                if (!mounted) return;
-                Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin)));
-              },
-            ),
-          if (isAdmin)
-            IconButton(
-              icon: const Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24)),
-              tooltip: 'إدارة الصلاحيات',
-              onPressed: () {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity))).then((_) => setState(() {}));
-              },
-            ),
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.redAccent),
-            tooltip: 'خروج',
-            onPressed: () async {
-              await _recordActivity('خروج من النظام', 'تسجيل خروج', 0);
-              if (!mounted) return;
-              Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => LoginScreen(cfg: widget.cfg)));
-            },
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_busy) const LinearProgressIndicator(),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(10),
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      ActionChip(avatar: const Icon(Icons.folder_open, size: 16), label: const Text('اختيار القاعدة'), onPressed: _pickDatabaseFile),
-                      const SizedBox(width: 6),
-                      ActionChip(
-                        avatar: Icon(faceLinked ? Icons.check_circle : Icons.face_retouching_natural, size: 16, color: faceLinked ? Colors.greenAccent : Colors.cyanAccent),
-                        label: Text(faceLinked ? 'فهرسة الوجوه مربوطة' : 'ربط فهرسة الوجوه'),
-                        onPressed: _linkFaceIndexFolder,
-                      ),
-                      const SizedBox(width: 6),
-                      if (isAdmin) ...[
-                        ActionChip(
-                          avatar: Icon(_dbLocked ? Icons.lock_open : Icons.lock, size: 16, color: Colors.amber),
-                          label: Text(_dbLocked ? 'فك تشفير القاعدة' : 'تسريع وقفل القاعدة'),
-                          onPressed: _optimizeAndToggleLock,
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (isAdmin || perms['bulk_search'] == true) ...[
-                        ActionChip(avatar: const Icon(Icons.list_alt, size: 16), label: const Text('بحث جماعي'), onPressed: _openBulkSearchDialog),
-                        const SizedBox(width: 6),
-                        ActionChip(avatar: const Icon(Icons.upload_file, size: 16), label: const Text('استيراد Excel'), onPressed: _importExcelBulk),
-                        const SizedBox(width: 6),
-                      ],
-                      if (isAdmin || perms['export_data'] == true)
-                        ActionChip(avatar: const Icon(Icons.download, size: 16), label: const Text('تصدير Excel'), onPressed: _exportResultsExcel),
-                    ],
+        body: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 12),
+              color: const Color(0xFF172554),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.analytics_outlined, size: 15, color: Color(0xFFFBBF24)),
+                  const SizedBox(width: 6),
+                  Text(
+                    quotaText,
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  color: const Color(0xFF1E293B),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Column(
+                ],
+              ),
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(10),
+                children: [
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
                       children: [
-                        TextField(
-                          controller: _idCtrl,
-                          keyboardType: TextInputType.number,
-                          onSubmitted: (_) => _executeSearch(),
-                          decoration: const InputDecoration(labelText: 'رقم الهوية (أو عدة أرقام مفصولة بمسافة)', isDense: true, border: OutlineInputBorder()),
+                        ActionChip(avatar: const Icon(Icons.folder_open, size: 16), label: const Text('اختيار القاعدة'), onPressed: _pickDatabaseFile),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: Icon(faceLinked ? Icons.check_circle : Icons.face_retouching_natural, size: 16, color: faceLinked ? Colors.greenAccent : Colors.cyanAccent),
+                          label: Text(faceLinked ? 'فهرسة الوجوه مربوطة' : 'ربط فهرسة الوجوه'),
+                          onPressed: _linkFaceIndexFolder,
                         ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: TextField(controller: _fNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'الاسم الأول', isDense: true))),
-                            const SizedBox(width: 8),
-                            Expanded(child: TextField(controller: _sNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الأب', isDense: true))),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: TextField(controller: _tNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الجد', isDense: true))),
-                            const SizedBox(width: 8),
-                            Expanded(child: TextField(controller: _lNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم العائلة', isDense: true))),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: TextField(controller: _motherCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الأم', isDense: true))),
-                            const SizedBox(width: 8),
-                            Expanded(child: TextField(controller: _birthCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'الميلاد (سنة/تاريخ)', isDense: true))),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<String>(
-                          value: _govVal,
-                          decoration: const InputDecoration(labelText: 'المحافظة', isDense: true),
-                          items: const ['الكل', 'شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح', 'الضفة']
-                              .map((g) => DropdownMenuItem(value: g, child: Text(g)))
-                              .toList(),
-                          onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
-                        ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.center,
-                          children: [
-                            ElevatedButton.icon(
-                              onPressed: _executeSearch,
-                              icon: const Icon(Icons.search, size: 18),
-                              label: const Text('بحث'),
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
-                            ),
-                            OutlinedButton.icon(onPressed: _clearFields, icon: const Icon(Icons.clear, size: 18), label: const Text('مسح')),
-                            if (isAdmin || perms['face_search'] == true) ...[
-                              ElevatedButton.icon(
-                                onPressed: () => _startFaceSearch(ImageSource.gallery),
-                                icon: const Icon(Icons.face, size: 18),
-                                label: const Text('بحث بالوجه'),
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white),
-                              ),
-                              ElevatedButton.icon(
-                                onPressed: () => _startFaceSearch(ImageSource.camera),
-                                icon: const Icon(Icons.camera_alt, size: 18),
-                                label: const Text('كاميرا'),
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF9333EA), foregroundColor: Colors.white),
-                              ),
-                            ],
-                            if (isAdmin || perms['video_search'] == true)
-                              ElevatedButton.icon(
-                                onPressed: _startVideoFaceSearch,
-                                icon: const Icon(Icons.video_library, size: 18),
-                                label: const Text('بحث في فيديو'),
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
-                              ),
-                          ],
-                        ),
+                        const SizedBox(width: 6),
+                        if (isAdmin) ...[
+                          ActionChip(
+                            avatar: Icon(_dbLocked ? Icons.lock_open : Icons.lock, size: 16, color: Colors.amber),
+                            label: Text(_dbLocked ? 'فك تشفير القاعدة' : 'تسريع وقفل القاعدة'),
+                            onPressed: _optimizeAndToggleLock,
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        if (isAdmin || perms['bulk_search'] == true) ...[
+                          ActionChip(avatar: const Icon(Icons.list_alt, size: 16), label: const Text('بحث جماعي'), onPressed: _openBulkSearchDialog),
+                          const SizedBox(width: 6),
+                          ActionChip(avatar: const Icon(Icons.upload_file, size: 16), label: const Text('استيراد Excel'), onPressed: _importExcelBulk),
+                          const SizedBox(width: 6),
+                        ],
+                        if (isAdmin || perms['export_data'] == true)
+                          ActionChip(avatar: const Icon(Icons.download, size: 16), label: const Text('تصدير Excel'), onPressed: _exportResultsExcel),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                ..._results.map((r) {
-                  final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
-                  return Card(
+                  const SizedBox(height: 8),
+                  Card(
                     color: const Color(0xFF1E293B),
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    child: ListTile(
-                      title: Text(fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 14)),
-                      subtitle: Text(
-                        'هوية: ${r['id']}  |  ${r['governorate'] ?? '-'}  |  أفراد: ${r['fam_cnt'] ?? 1}'
-                        '${(isAdmin || perms['view_details'] == true) ? '\nميلاد: ${r['birth_date'] ?? '-'}  |  الأم: ${r['CI_MOTHER_ARB'] ?? '-'}' : ''}',
-                        style: const TextStyle(fontSize: 12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: _idCtrl,
+                            keyboardType: TextInputType.number,
+                            onSubmitted: (_) => _executeSearch(),
+                            decoration: const InputDecoration(labelText: 'رقم الهوية (أو عدة أرقام مفصولة بمسافة)', isDense: true, border: OutlineInputBorder()),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: TextField(controller: _fNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'الاسم الأول', isDense: true))),
+                              const SizedBox(width: 8),
+                              Expanded(child: TextField(controller: _sNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الأب', isDense: true))),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: TextField(controller: _tNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الجد', isDense: true))),
+                              const SizedBox(width: 8),
+                              Expanded(child: TextField(controller: _lNameCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم العائلة', isDense: true))),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(child: TextField(controller: _motherCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'اسم الأم', isDense: true))),
+                              const SizedBox(width: 8),
+                              Expanded(child: TextField(controller: _birthCtrl, onSubmitted: (_) => _executeSearch(), decoration: const InputDecoration(labelText: 'الميلاد (سنة/تاريخ)', isDense: true))),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          DropdownButtonFormField<String>(
+                            value: _govVal,
+                            decoration: const InputDecoration(labelText: 'المحافظة', isDense: true),
+                            items: const ['الكل', 'شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح', 'الضفة']
+                                .map((g) => DropdownMenuItem(value: g, child: Text(g)))
+                                .toList(),
+                            onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: _executeSearch,
+                                icon: const Icon(Icons.search, size: 18),
+                                label: const Text('بحث'),
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                              ),
+                              OutlinedButton.icon(onPressed: _clearFields, icon: const Icon(Icons.clear, size: 18), label: const Text('مسح')),
+                              if (isAdmin || perms['face_search'] == true) ...[
+                                ElevatedButton.icon(
+                                  onPressed: () => _startFaceSearch(ImageSource.gallery),
+                                  icon: const Icon(Icons.face, size: 18),
+                                  label: const Text('بحث بالوجه'),
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white),
+                                ),
+                                ElevatedButton.icon(
+                                  onPressed: () => _startFaceSearch(ImageSource.camera),
+                                  icon: const Icon(Icons.camera_alt, size: 18),
+                                  label: const Text('كاميرا'),
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF9333EA), foregroundColor: Colors.white),
+                                ),
+                              ],
+                              if (isAdmin || perms['video_search'] == true)
+                                ElevatedButton.icon(
+                                  onPressed: _startVideoFaceSearch,
+                                  icon: const Icon(Icons.video_library, size: 18),
+                                  label: const Text('بحث في فيديو'),
+                                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+                                ),
+                            ],
+                          ),
+                        ],
                       ),
-                      trailing: const Icon(Icons.chevron_left),
-                      onTap: () => _showPersonDetails(r),
                     ),
-                  );
-                }),
-              ],
+                  ),
+                  const SizedBox(height: 6),
+                  ..._results.map((r) {
+                    final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+                    return Card(
+                      color: const Color(0xFF1E293B),
+                      margin: const EdgeInsets.symmetric(vertical: 4),
+                      child: ListTile(
+                        title: Text(fullName, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 14)),
+                        subtitle: Text(
+                          'هوية: ${r['id']}  |  ${r['governorate'] ?? '-'}  |  أفراد: ${r['fam_cnt'] ?? 1}'
+                          '${(isAdmin || perms['view_details'] == true) ? '\nميلاد: ${r['birth_date'] ?? '-'}  |  الأم: ${r['CI_MOTHER_ARB'] ?? '-'}' : ''}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.chevron_left),
+                        onTap: () => _showPersonDetails(r),
+                      ),
+                    );
+                  }),
+                ],
+              ),
             ),
-          ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
-            color: const Color(0xFF0B1120),
-            child: const Column(
-              children: [
-                Text(kOwnerLine1, style: TextStyle(fontSize: 11, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
-                Text(kOwnerLine2, style: TextStyle(fontSize: 10, color: Colors.white70)),
-              ],
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+              color: const Color(0xFF0B1120),
+              child: const Column(
+                children: [
+                  Text(kOwnerLine1, style: TextStyle(fontSize: 11, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
+                  Text(kOwnerLine2, style: TextStyle(fontSize: 10, color: Colors.white70)),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
