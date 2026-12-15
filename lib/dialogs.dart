@@ -149,6 +149,7 @@ class _LicenseGatePageState extends State<LicenseGatePage> {
     );
   }
 }
+
 class PermissionsPage extends StatefulWidget {
   final AppConfigManager cfg;
   final Future<void> Function(String action, String details, int count) onLog;
@@ -174,6 +175,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
     'bulk_search': 'السماح بالبحث الجماعي (كشف Excel أو لصق أرقام)',
     'export_data': 'السماح بتصدير النتائج إلى Excel',
     'face_search': 'السماح بالبحث بالصورة (التعرف على الوجه)',
+    'video_search': 'السماح بالبحث داخل مقاطع الفيديو (التعرف على الوجوه في الفيديو)',
     'view_logs': 'السماح بالدخول إلى سجل الحركات ومراقبة العمليات',
     'prevent_screenshot': 'منع التقاط الشاشة وتسجيل الفيديو لهذا المستخدم',
   };
@@ -470,7 +472,7 @@ class _ActivityLogsPageState extends State<ActivityLogsPage> {
 
   final List<String> _actionTypes = const [
     'الكل', 'تسجيل دخول', 'خروج من النظام', 'بحث بالهوية', 'بحث بالاسم',
-    'بحث بالميلاد', 'بحث بالصورة (وجه)', 'مطابقة جماعية', 'استيراد كشف Excel',
+    'بحث بالميلاد', 'بحث بالصورة (وجه)', 'بحث في فيديو', 'مطابقة جماعية', 'استيراد كشف Excel',
     'عرض أفراد العائلة', 'بحث عن الأب', 'تصدير Excel', 'إدارة الصلاحيات', 'تسريع/تشفير القاعدة'
   ];
 
