@@ -586,16 +586,74 @@ class _HomeScreenState extends State<HomeScreen> {
     return true;
   }
 
+  String? _photoTable;
+  String? _photoIdColumn;
+
   Future<void> _detectSchema() async {
     if (_db == null) return;
+    _photoTable = null;
+    _photoColumn = null;
+    _photoIdColumn = null;
+
     final info = await _db!.rawQuery('PRAGMA table_info(users);');
     _userColumns = info.map((r) => r['name'].toString()).toList();
-    for (final col in ['image', 'photo', 'pic', 'picture', 'img', 'avatar', 'face', 'photo_blob']) {
-      if (_userColumns!.contains(col)) {
+
+    for (final col in _userColumns!) {
+      final low = col.toLowerCase();
+      if (low.contains('img') || low.contains('image') || low.contains('photo') || low.contains('pic') || low.contains('face') || low.contains('avatar') || low.contains('blob')) {
+        _photoTable = 'users';
+        _photoIdColumn = 'id';
         _photoColumn = col;
-        break;
+        return;
       }
     }
+
+    for (final r in info) {
+      final colName = r['name'].toString();
+      final colType = (r['type'] ?? '').toString().toUpperCase();
+      if (colType.contains('BLOB')) {
+        _photoTable = 'users';
+        _photoIdColumn = 'id';
+        _photoColumn = colName;
+        return;
+      }
+    }
+
+    final tables = await _db!.rawQuery("SELECT name FROM sqlite_master WHERE type='table'");
+    for (final t in tables) {
+      final tName = t['name'].toString();
+      if (tName == 'users' || tName == 'relations' || tName == 'activity_logs' || tName.startsWith('sqlite_')) continue;
+      final tInfo = await _db!.rawQuery('PRAGMA table_info($tName);');
+      String? idCol;
+      String? imgCol;
+      for (final c in tInfo) {
+        final cn = c['name'].toString();
+        final low = cn.toLowerCase();
+        final ct = (c['type'] ?? '').toString().toUpperCase();
+        if (low == 'id' || low == 'uid' || low == 'user_id' || low == 'person_id' || low == 'nid') {
+          idCol = cn;
+        } else if (ct.contains('BLOB') || low.contains('img') || low.contains('image') || low.contains('photo') || low.contains('pic') || low.contains('face')) {
+          imgCol = cn;
+        }
+      }
+      if (idCol != null && imgCol != null) {
+        _photoTable = tName;
+        _photoIdColumn = idCol;
+        _photoColumn = imgCol;
+        return;
+      }
+    }
+  }
+
+  Future<Uint8List?> _fetchPersonPhoto(dynamic uid) async {
+    if (_db == null || _photoTable == null || _photoColumn == null || _photoIdColumn == null) return null;
+    try {
+      final rows = await _db!.rawQuery('SELECT $_photoColumn AS p FROM $_photoTable WHERE $_photoIdColumn = ? LIMIT 1', [uid]);
+      if (rows.isNotEmpty && rows.first['p'] != null) {
+        return OfflineFaceService.normalizeDbImageBytes(rows.first['p']);
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<void> _optimizeAndToggleLock() async {
@@ -753,11 +811,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final uid = row['id'];
     Uint8List? photoBytes;
 
-    if ((isAdmin || perms['view_photo'] == true) && _photoColumn != null) {
-      final pRows = await _db!.rawQuery('SELECT $_photoColumn AS p FROM users WHERE id = ?', [uid]);
-      if (pRows.isNotEmpty && pRows.first['p'] != null) {
-        photoBytes = OfflineFaceService.normalizeDbImageBytes(pRows.first['p']);
-      }
+    if (isAdmin || perms['view_photo'] == true) {
+      photoBytes = await _fetchPersonPhoto(uid);
     }
 
     List<Map<String, dynamic>> familyRows = [];
@@ -1245,11 +1300,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final rows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.uid]);
         final row = rows.isNotEmpty ? Map<String, dynamic>.from(rows.first) : {'id': m.uid, 'f_name': 'غير موجود بالقاعدة'};
         Uint8List? dbPhoto;
-        if (_photoColumn != null && rows.isNotEmpty) {
-          final pr = await _db!.rawQuery('SELECT $_photoColumn AS p FROM users WHERE id = ?', [m.uid]);
-          if (pr.isNotEmpty && pr.first['p'] != null) {
-            dbPhoto = OfflineFaceService.normalizeDbImageBytes(pr.first['p']);
-          }
+        if (isAdmin || perms['view_photo'] == true) {
+          dbPhoto = await _fetchPersonPhoto(m.uid);
         }
         enriched.add({
           'faceNum': faceItem.faceNum,
@@ -1287,6 +1339,30 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
+            if (allMatches.isNotEmpty)
+              SizedBox(
+                height: 68,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  itemCount: allMatches.length,
+                  itemBuilder: (_, idx) {
+                    final fItem = allMatches[idx].$1;
+                    return Container(
+                      margin: const EdgeInsets.only(left: 8, bottom: 6),
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(color: const Color(0xFF1E293B), borderRadius: BorderRadius.circular(8)),
+                      child: Row(
+                        children: [
+                          ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.memory(fItem.cropPng, width: 42, height: 48, fit: BoxFit.cover)),
+                          const SizedBox(width: 6),
+                          Text('وجه البحث #${fItem.label}', style: const TextStyle(fontSize: 11, color: Colors.amber)),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
             Expanded(
               child: ListView.builder(
                 controller: sc,
@@ -1301,23 +1377,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     color: const Color(0xFF1E293B),
                     margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     child: ListTile(
-                      leading: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Image.memory(item['crop'] as Uint8List, width: 42, height: 50, fit: BoxFit.cover),
-                          const SizedBox(width: 4),
-                          if (dbPhoto != null && dbPhoto.isNotEmpty)
-                            Image.memory(
-                              dbPhoto,
-                              width: 42,
-                              height: 50,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(Icons.broken_image, size: 32),
+                      leading: dbPhoto != null && dbPhoto.isNotEmpty
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Image.memory(
+                                dbPhoto,
+                                width: 48,
+                                height: 56,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const CircleAvatar(child: Icon(Icons.broken_image)),
+                              ),
                             )
-                          else
-                            const Icon(Icons.person, size: 36),
-                        ],
-                      ),
+                          : const CircleAvatar(child: Icon(Icons.person)),
                       title: Text('$name ($pct%)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                       subtitle: Text('وجه #${item['faceLabel']} • هوية: ${r['id']} • مواليد: ${r['birth_date'] ?? '-'} • ${r['governorate'] ?? ''}', style: const TextStyle(fontSize: 11)),
                       onTap: () {
