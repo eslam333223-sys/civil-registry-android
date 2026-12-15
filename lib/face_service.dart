@@ -6,12 +6,19 @@ import 'dart:typed_data';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:image/image.dart' as img;
 import 'package:onnxruntime/onnxruntime.dart';
+import 'package:video_thumbnail/video_thumbnail.dart';
 
 class DetectedFaceItem {
   final int faceNum;
+  final String label;
   final Uint8List cropPng;
   final Float32List embedding;
-  DetectedFaceItem({required this.faceNum, required this.cropPng, required this.embedding});
+  DetectedFaceItem({
+    required this.faceNum,
+    String? label,
+    required this.cropPng,
+    required this.embedding,
+  }) : label = label ?? '$faceNum';
 }
 
 class FaceMatchResult {
@@ -96,7 +103,6 @@ class OfflineFaceService {
       }
     }
 
-    // Re-encode via Dart image decoder to repair truncated JPEGs (equivalent to PIL LOAD_TRUNCATED_IMAGES)
     try {
       final decoded = img.decodeImage(sliced);
       if (decoded != null) {
@@ -186,7 +192,6 @@ class OfflineFaceService {
     _session = OrtSession.fromFile(File(foundModel), opts);
     _loadedModelPath = foundModel;
   }
-
   img.Image _alignFace112(img.Image fullImg, Face face) {
     final pLeftEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
     final pRightEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
@@ -195,7 +200,6 @@ class OfflineFaceService {
     final pRightMouth = face.landmarks[FaceLandmarkType.rightMouth]?.position;
 
     if (pLeftEye != null && pRightEye != null && pNose != null && pLeftMouth != null && pRightMouth != null) {
-      // Determine image-left eye vs image-right eye dynamically by X coordinate
       final imgLeftEye = pLeftEye.x < pRightEye.x ? pLeftEye : pRightEye;
       final imgRightEye = pLeftEye.x < pRightEye.x ? pRightEye : pLeftEye;
       final imgLeftMouth = pLeftMouth.x < pRightMouth.x ? pLeftMouth : pRightMouth;
@@ -272,6 +276,7 @@ class OfflineFaceService {
     final crop = img.copyCrop(fullImg, x: x1, y: y1, width: math.max(1, x2 - x1), height: math.max(1, y2 - y1));
     return img.copyResize(crop, width: 112, height: 112, interpolation: img.Interpolation.linear);
   }
+
   Float32List _runOnnxEmbedding(img.Image faceCrop112) {
     final inputFloats = Float32List(1 * 3 * 112 * 112);
     int bOff = 0;
@@ -365,9 +370,122 @@ class OfflineFaceService {
       final emb = _runOnnxEmbedding(aligned112);
       final pngBytes = Uint8List.fromList(img.encodePng(previewCrop));
 
-      items.add(DetectedFaceItem(faceNum: i + 1, cropPng: pngBytes, embedding: emb));
+      items.add(DetectedFaceItem(faceNum: i + 1, label: '${i + 1}', cropPng: pngBytes, embedding: emb));
     }
     return items;
+  }
+
+  Future<List<DetectedFaceItem>> detectAndExtractFacesFromVideo({
+    required String videoPath,
+    required String faceDataDir,
+    required bool Function() isCancelled,
+    required void Function(double progress, String timeStr, int foundCount) onProgress,
+  }) async {
+    await _ensureModelLoaded(faceDataDir);
+    final detector = FaceDetector(
+      options: FaceDetectorOptions(
+        performanceMode: FaceDetectorMode.fast,
+        enableLandmarks: true,
+        minFaceSize: 0.08,
+      ),
+    );
+
+    final uniqueFaces = <Map<String, dynamic>>[];
+    const int maxScanSec = 300;
+    final tempDir = Directory.systemTemp.path;
+    int emptyStreak = 0;
+
+    try {
+      for (int sec = 0; sec <= maxScanSec; sec++) {
+        if (isCancelled()) break;
+
+        final frameBytes = await VideoThumbnail.thumbnailData(
+          video: videoPath,
+          imageFormat: ImageFormat.JPEG,
+          timeMs: sec * 1000,
+          maxWidth: 720,
+          quality: 85,
+        );
+        if (frameBytes == null || frameBytes.isEmpty) {
+          emptyStreak++;
+          if (emptyStreak >= 2) break;
+          continue;
+        }
+        emptyStreak = 0;
+
+        final mm = (sec ~/ 60).toString().padLeft(2, '0');
+        final ss = (sec % 60).toString().padLeft(2, '0');
+        final timeTag = '$mm:$ss';
+        onProgress((sec / maxScanSec).clamp(0.0, 0.99), timeTag, uniqueFaces.length);
+
+        final decoded = img.decodeImage(frameBytes);
+        if (decoded == null) continue;
+        final fullImg = img.bakeOrientation(decoded);
+
+        final frameFile = File('$tempDir/vid_frame_scan.jpg');
+        await frameFile.writeAsBytes(frameBytes, flush: true);
+
+        final faces = await detector.processImage(InputImage.fromFilePath(frameFile.path));
+        if (faces.isEmpty) continue;
+
+        for (final face in faces) {
+          final box = face.boundingBox;
+          final bw = box.width;
+          final bh = box.height;
+          if (bw < 32 || bh < 32) continue;
+
+          final aligned112 = _alignFace112(fullImg, face);
+          final emb = _runOnnxEmbedding(aligned112);
+
+          Map<String, dynamic>? matchedExisting;
+          for (final uf in uniqueFaces) {
+            final existingEmb = uf['embedding'] as Float32List;
+            double sim = 0.0;
+            for (int d = 0; d < 512; d++) {
+              sim += emb[d] * existingEmb[d];
+            }
+            if (sim >= 0.58) {
+              matchedExisting = uf;
+              break;
+            }
+          }
+
+          final x1 = math.max(0, (box.left - bw * 0.20).round());
+          final y1 = math.max(0, (box.top - bh * 0.25).round());
+          final x2 = math.min(fullImg.width, (box.right + bw * 0.20).round());
+          final y2 = math.min(fullImg.height, (box.bottom + bh * 0.20).round());
+          final crop = img.copyCrop(fullImg, x: x1, y: y1, width: math.max(1, x2 - x1), height: math.max(1, y2 - y1));
+          final qualityScore = bw * bh;
+
+          if (matchedExisting == null) {
+            uniqueFaces.add({
+              'embedding': emb,
+              'cropPng': Uint8List.fromList(img.encodePng(crop)),
+              'timeStr': timeTag,
+              'quality': qualityScore,
+            });
+          } else if (qualityScore > (matchedExisting['quality'] as double)) {
+            matchedExisting['embedding'] = emb;
+            matchedExisting['cropPng'] = Uint8List.fromList(img.encodePng(crop));
+            matchedExisting['quality'] = qualityScore;
+          }
+        }
+      }
+    } finally {
+      await detector.close();
+    }
+
+    final results = <DetectedFaceItem>[];
+    for (int i = 0; i < uniqueFaces.length; i++) {
+      final uf = uniqueFaces[i];
+      results.add(DetectedFaceItem(
+        faceNum: i + 1,
+        label: '${i + 1} (الوقت ${uf['timeStr']})',
+        cropPng: uf['cropPng'] as Uint8List,
+        embedding: uf['embedding'] as Float32List,
+      ));
+    }
+    return results;
   }
 
   static Float64List _buildFp16Lut() {
