@@ -619,15 +619,6 @@ class OfflineFaceService {
       'minSimilarityPct': minSimilarityPct,
     }));
   }
-}
-class FaceMatchItem {
-  final int id;
-  final double score;
-  final String videoTime;
-  FaceMatchItem({required this.id, required this.score, this.videoTime = ''});
-}
-
-extension OfflineFaceServiceCompat on OfflineFaceService {
   Future<List<FaceMatchItem>> searchByImage({
     required Uint8List imageBytes,
     required String faceDataDir,
@@ -693,4 +684,10 @@ extension OfflineFaceServiceCompat on OfflineFaceService {
     final list = bestMap.values.toList()..sort((a, b) => b.score.compareTo(a.score));
     return list.take(topK).toList();
   }
+}
+class FaceMatchItem {
+  final int id;
+  final double score;
+  final String videoTime;
+  FaceMatchItem({required this.id, required this.score, this.videoTime = ''});
 }
