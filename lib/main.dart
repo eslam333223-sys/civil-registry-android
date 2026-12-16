@@ -1764,7 +1764,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 6),
                     ElevatedButton.icon(
-                      onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg))),
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PermissionsPage(
+                            cfg: widget.cfg,
+                            onLog: (act, det) => _recordActivity(act, det, 0),
+                          ),
+                        ),
+                      ),
                       icon: const Icon(Icons.admin_panel_settings, size: 16),
                       label: const Text('الصلاحيات', style: TextStyle(fontSize: 12)),
                     ),
@@ -1773,7 +1781,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       onPressed: () async {
                         await _ensureDbReady();
                         if (!mounted) return;
-                        Navigator.push(context, MaterialPageRoute(builder: (_) => ActivityLogsPage(db: _db)));
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ActivityLogsPage(db: _db, isAdmin: isAdmin),
+                          ),
+                        );
                       },
                       icon: const Icon(Icons.history, size: 16),
                       label: const Text('سجل الحركات', style: TextStyle(fontSize: 12)),
