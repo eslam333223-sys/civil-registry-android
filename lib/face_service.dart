@@ -620,3 +620,77 @@ class OfflineFaceService {
     }));
   }
 }
+class FaceMatchItem {
+  final int id;
+  final double score;
+  final String videoTime;
+  FaceMatchItem({required this.id, required this.score, this.videoTime = ''});
+}
+
+extension OfflineFaceServiceCompat on OfflineFaceService {
+  Future<List<FaceMatchItem>> searchByImage({
+    required Uint8List imageBytes,
+    required String faceDataDir,
+    int topK = 30,
+  }) async {
+    final tmpFile = File('${Directory.systemTemp.path}/query_face_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    await tmpFile.writeAsBytes(imageBytes, flush: true);
+    final faces = await detectAndExtractFaces(tmpFile.path, faceDataDir);
+    if (faces.isEmpty) return [];
+
+    final bestMap = <int, FaceMatchItem>{};
+    for (final f in faces) {
+      final (matches, _) = await searchInFaissFiles(
+        queryVec: f.embedding,
+        faceDataDir: faceDataDir,
+        topK: topK,
+      );
+      for (final m in matches) {
+        final sc = m.similarityPct / 100.0;
+        final prev = bestMap[m.uid];
+        if (prev == null || sc > prev.score) {
+          bestMap[m.uid] = FaceMatchItem(id: m.uid, score: sc);
+        }
+      }
+    }
+    final list = bestMap.values.toList()..sort((a, b) => b.score.compareTo(a.score));
+    return list.take(topK).toList();
+  }
+
+  Future<List<FaceMatchItem>> searchByVideo({
+    required String videoPath,
+    required String faceDataDir,
+    int topK = 40,
+    void Function(String msg)? onProgress,
+  }) async {
+    final faces = await detectAndExtractFacesFromVideo(
+      videoPath: videoPath,
+      faceDataDir: faceDataDir,
+      isCancelled: () => false,
+      onProgress: (progress, timeStr, foundCount) {
+        if (onProgress != null) {
+          onProgress('جاري فحص الفيديو ($timeStr) - تم رصد $foundCount وجه...');
+        }
+      },
+    );
+    if (faces.isEmpty) return [];
+
+    final bestMap = <int, FaceMatchItem>{};
+    for (final f in faces) {
+      final (matches, _) = await searchInFaissFiles(
+        queryVec: f.embedding,
+        faceDataDir: faceDataDir,
+        topK: 10,
+      );
+      for (final m in matches) {
+        final sc = m.similarityPct / 100.0;
+        final prev = bestMap[m.uid];
+        if (prev == null || sc > prev.score) {
+          bestMap[m.uid] = FaceMatchItem(id: m.uid, score: sc, videoTime: f.label);
+        }
+      }
+    }
+    final list = bestMap.values.toList()..sort((a, b) => b.score.compareTo(a.score));
+    return list.take(topK).toList();
+  }
+}
