@@ -301,6 +301,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ الصلاحيات والتعديلات بنجاح.')));
   }
+
   @override
   Widget build(BuildContext context) {
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
@@ -390,7 +391,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
                       )),
                   if (_selectedUser != 'admin') ...[
                     const Divider(),
-                    const Text('تحديد الحصة اليومية للاستعلامات (تتجدد كل 24 ساعة):', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24), fontSize: 13)),
+                    const Text('تحديد الحصة اليومية للاستعلامات (تتجدد الساعة 12:00 صباحاً):', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24), fontSize: 13)),
                     const SizedBox(height: 6),
                     DropdownButtonFormField<String>(
                       value: _limitChoice,
@@ -472,8 +473,8 @@ class _ActivityLogsPageState extends State<ActivityLogsPage> {
 
   final List<String> _actionTypes = const [
     'الكل', 'تسجيل دخول', 'خروج من النظام', 'بحث بالهوية', 'بحث بالاسم',
-    'بحث بالميلاد', 'بحث بالصورة (وجه)', 'بحث في فيديو', 'مطابقة جماعية', 'استيراد كشف Excel',
-    'عرض أفراد العائلة', 'بحث عن الأب', 'تصدير Excel', 'إدارة الصلاحيات', 'تسريع/تشفير القاعدة'
+    'بحث بالميلاد', 'إحصاء محافظة', 'بحث بالصورة (وجه)', 'بحث في فيديو', 'مطابقة جماعية', 'استيراد كشف Excel',
+    'عرض أفراد العائلة', 'بحث عن الأب', 'تصدير Excel', 'إدارة الصلاحيات', 'تسريع القاعدة', 'تشفير القاعدة'
   ];
 
   @override
