@@ -27,6 +27,23 @@ class FaceMatchResult {
   FaceMatchResult({required this.uid, required this.similarityPct});
 }
 
+class FaceMatchItem {
+  final int id;
+  final double score;
+  final String videoTime;
+  final int faceNum;
+  final String faceLabel;
+  final Uint8List? faceCrop;
+  FaceMatchItem({
+    required this.id,
+    required this.score,
+    this.videoTime = '',
+    this.faceNum = 1,
+    this.faceLabel = '',
+    this.faceCrop,
+  });
+}
+
 class OfflineFaceService {
   OrtSession? _session;
   String _loadedModelPath = '';
@@ -192,6 +209,7 @@ class OfflineFaceService {
     _session = OrtSession.fromFile(File(foundModel), opts);
     _loadedModelPath = foundModel;
   }
+
   img.Image _alignFace112(img.Image fullImg, Face face) {
     final pLeftEye = face.landmarks[FaceLandmarkType.leftEye]?.position;
     final pRightEye = face.landmarks[FaceLandmarkType.rightEye]?.position;
@@ -276,7 +294,6 @@ class OfflineFaceService {
     final crop = img.copyCrop(fullImg, x: x1, y: y1, width: math.max(1, x2 - x1), height: math.max(1, y2 - y1));
     return img.copyResize(crop, width: 112, height: 112, interpolation: img.Interpolation.linear);
   }
-
   Float32List _runOnnxEmbedding(img.Image faceCrop112) {
     final inputFloats = Float32List(1 * 3 * 112 * 112);
     int bOff = 0;
@@ -369,8 +386,14 @@ class OfflineFaceService {
 
       final emb = _runOnnxEmbedding(aligned112);
       final pngBytes = Uint8List.fromList(img.encodePng(previewCrop));
+      final num = items.length + 1;
 
-      items.add(DetectedFaceItem(faceNum: i + 1, label: '${i + 1}', cropPng: pngBytes, embedding: emb));
+      items.add(DetectedFaceItem(
+        faceNum: num,
+        label: 'وجه #$num',
+        cropPng: pngBytes,
+        embedding: emb,
+      ));
     }
     return items;
   }
@@ -406,6 +429,8 @@ class OfflineFaceService {
           maxWidth: 720,
           quality: 85,
         );
+        if (isCancelled()) break;
+
         if (frameBytes == null || frameBytes.isEmpty) {
           emptyStreak++;
           if (emptyStreak >= 2) break;
@@ -429,6 +454,7 @@ class OfflineFaceService {
         if (faces.isEmpty) continue;
 
         for (final face in faces) {
+          if (isCancelled()) break;
           final box = face.boundingBox;
           final bw = box.width;
           final bh = box.height;
@@ -464,6 +490,7 @@ class OfflineFaceService {
               'timeStr': timeTag,
               'quality': qualityScore,
             });
+            onProgress((sec / maxScanSec).clamp(0.0, 0.99), timeTag, uniqueFaces.length);
           } else if (qualityScore > (matchedExisting['quality'] as double)) {
             matchedExisting['embedding'] = emb;
             matchedExisting['cropPng'] = Uint8List.fromList(img.encodePng(crop));
@@ -478,9 +505,10 @@ class OfflineFaceService {
     final results = <DetectedFaceItem>[];
     for (int i = 0; i < uniqueFaces.length; i++) {
       final uf = uniqueFaces[i];
+      final num = i + 1;
       results.add(DetectedFaceItem(
-        faceNum: i + 1,
-        label: '${i + 1} (الوقت ${uf['timeStr']})',
+        faceNum: num,
+        label: 'وجه #$num (${uf['timeStr']})',
         cropPng: uf['cropPng'] as Uint8List,
         embedding: uf['embedding'] as Float32List,
       ));
@@ -590,8 +618,8 @@ class OfflineFaceService {
     }
 
     topResults.sort((a, b) => b.similarityPct.compareTo(a.similarityPct));
-    final unique = <FaceMatchResult>[];
-    final seen = <int>{};
+    final List<FaceMatchResult> unique = [];
+    final Set<int> seen = {};
     double? bestScore;
 
     for (final item in topResults) {
@@ -619,75 +647,38 @@ class OfflineFaceService {
       'minSimilarityPct': minSimilarityPct,
     }));
   }
-  Future<List<FaceMatchItem>> searchByImage({
-    required Uint8List imageBytes,
-    required String faceDataDir,
-    int topK = 30,
-  }) async {
-    final tmpFile = File('${Directory.systemTemp.path}/query_face_${DateTime.now().millisecondsSinceEpoch}.jpg');
-    await tmpFile.writeAsBytes(imageBytes, flush: true);
-    final faces = await detectAndExtractFaces(tmpFile.path, faceDataDir);
-    if (faces.isEmpty) return [];
 
-    final bestMap = <int, FaceMatchItem>{};
-    for (final f in faces) {
+  Future<Map<int, List<FaceMatchItem>>> searchSelectedFaces({
+    required List<DetectedFaceItem> selectedFaces,
+    required String faceDataDir,
+    int topKPerFace = 10,
+    void Function(int currentIdx, int total, DetectedFaceItem face)? onProgress,
+  }) async {
+    final Map<int, List<FaceMatchItem>> grouped = {};
+    for (int i = 0; i < selectedFaces.length; i++) {
+      final f = selectedFaces[i];
+      if (onProgress != null) onProgress(i + 1, selectedFaces.length, f);
+
       final (matches, _) = await searchInFaissFiles(
         queryVec: f.embedding,
         faceDataDir: faceDataDir,
-        topK: topK,
+        topK: topKPerFace,
       );
-      for (final m in matches) {
-        final sc = m.similarityPct / 100.0;
-        final prev = bestMap[m.uid];
-        if (prev == null || sc > prev.score) {
-          bestMap[m.uid] = FaceMatchItem(id: m.uid, score: sc);
-        }
-      }
-    }
-    final list = bestMap.values.toList()..sort((a, b) => b.score.compareTo(a.score));
-    return list.take(topK).toList();
-  }
 
-  Future<List<FaceMatchItem>> searchByVideo({
-    required String videoPath,
-    required String faceDataDir,
-    int topK = 40,
-    void Function(String msg)? onProgress,
-  }) async {
-    final faces = await detectAndExtractFacesFromVideo(
-      videoPath: videoPath,
-      faceDataDir: faceDataDir,
-      isCancelled: () => false,
-      onProgress: (progress, timeStr, foundCount) {
-        if (onProgress != null) {
-          onProgress('جاري فحص الفيديو ($timeStr) - تم رصد $foundCount وجه...');
-        }
-      },
-    );
-    if (faces.isEmpty) return [];
-
-    final bestMap = <int, FaceMatchItem>{};
-    for (final f in faces) {
-      final (matches, _) = await searchInFaissFiles(
-        queryVec: f.embedding,
-        faceDataDir: faceDataDir,
-        topK: 10,
-      );
+      final List<FaceMatchItem> list = [];
       for (final m in matches) {
-        final sc = m.similarityPct / 100.0;
-        final prev = bestMap[m.uid];
-        if (prev == null || sc > prev.score) {
-          bestMap[m.uid] = FaceMatchItem(id: m.uid, score: sc, videoTime: f.label);
-        }
+        list.add(FaceMatchItem(
+          id: m.uid,
+          score: m.similarityPct / 100.0,
+          videoTime: f.label,
+          faceNum: f.faceNum,
+          faceLabel: f.label,
+          faceCrop: f.cropPng,
+        ));
       }
+      list.sort((a, b) => b.score.compareTo(a.score));
+      grouped[f.faceNum] = list;
     }
-    final list = bestMap.values.toList()..sort((a, b) => b.score.compareTo(a.score));
-    return list.take(topK).toList();
+    return grouped;
   }
-}
-class FaceMatchItem {
-  final int id;
-  final double score;
-  final String videoTime;
-  FaceMatchItem({required this.id, required this.score, this.videoTime = ''});
 }
