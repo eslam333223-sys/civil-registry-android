@@ -220,6 +220,7 @@ class HomeScreen extends StatefulWidget {
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
+
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Database? _db;
   String _dbPath = '';
@@ -244,6 +245,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _motherCtrl = TextEditingController();
   final _birthCtrl = TextEditingController();
   String _govVal = 'الكل';
+  List<String> _govOptions = ['الكل', 'شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح'];
 
   bool get isAdmin => widget.username == 'admin' || widget.userObj['role'] == 'admin';
   Map<String, dynamic> get perms => Map<String, dynamic>.from(widget.userObj['perms'] ?? {});
@@ -466,7 +468,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return await Permission.manageExternalStorage.isGranted;
   }
 
-
   Future<List<File>> _scanDeviceDbFiles() async {
     final found = <File>[];
     final seen = <String>{};
@@ -506,6 +507,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     found.sort((a, b) => b.lengthSync().compareTo(a.lengthSync()));
     return found;
   }
+
 
   Future<void> _autoFindAndConnectDb() async {
     await _ensureStoragePermission();
@@ -703,6 +705,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _photoColumn = null;
       await _detectSchema();
 
+      try {
+        final govRows = await testDb.rawQuery(
+          "SELECT DISTINCT TRIM(governorate) AS g FROM users WHERE governorate IS NOT NULL AND TRIM(governorate) != '' ORDER BY g",
+        );
+        final loadedGovs = <String>['الكل'];
+        for (final gr in govRows) {
+          final gName = (gr['g'] ?? '').toString().trim();
+          if (gName.isNotEmpty && !loadedGovs.contains(gName)) {
+            loadedGovs.add(gName);
+          }
+        }
+        if (loadedGovs.length > 1) {
+          _govOptions = loadedGovs;
+          if (!_govOptions.contains(_govVal)) _govVal = 'الكل';
+        }
+      } catch (_) {}
+
       final autoFace = await OfflineFaceService.locateFaceDataDir(path, (widget.cfg.data['face_index_dir'] ?? '').toString());
       if (autoFace != null) {
         _faceDir = autoFace;
@@ -721,6 +740,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return false;
     }
   }
+
+
 
   Future<bool> _ensureDbReady() async {
     if (_dbPath.isEmpty || !await File(_dbPath).exists()) return false;
@@ -795,8 +816,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-
-
   Future<Uint8List?> _fetchPersonPhoto(dynamic uid) async {
     if (_db == null || _photoTable == null || _photoColumn == null || _photoIdColumn == null) return null;
     try {
@@ -835,6 +854,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+
+
 
   Future<void> _toggleDatabaseEncryption() async {
     if (!isAdmin || _dbPath.isEmpty) return;
@@ -984,6 +1006,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  List<String> _buildBirthDateVariants(String input) {
+    final clean = input.trim();
+    if (clean.isEmpty) return [];
+    final Set<String> variants = {clean};
+
+    variants.add(clean.replaceAll('/', '-').replaceAll('.', '-'));
+    variants.add(clean.replaceAll('-', '/').replaceAll('.', '/'));
+    variants.add(clean.replaceAll('-', '.').replaceAll('/', '.'));
+
+    final parts = clean.split(RegExp(r'[-/.]'));
+    if (parts.length == 3) {
+      final p0 = parts[0].padLeft(2, '0');
+      final p1 = parts[1].padLeft(2, '0');
+      final p2 = parts[2].padLeft(2, '0');
+      if (parts[0].length == 4) {
+        final y = parts[0];
+        variants.addAll(['$y-$p1-$p2', '$y/$p1/$p2', '$y.$p1.$p2', '$p2-$p1-$y', '$p2/$p1/$y', '$p2.$p1.$y']);
+      } else if (parts[2].length == 4) {
+        final y = parts[2];
+        variants.addAll(['$y-$p1-$p0', '$y/$p1/$p0', '$y.$p1.$p0', '$p0-$p1-$y', '$p0/$p1/$y', '$p0.$p1.$y']);
+      }
+    } else if (parts.length == 2) {
+      final p0 = parts[0].padLeft(2, '0');
+      final p1 = parts[1].padLeft(2, '0');
+      if (parts[0].length == 4) {
+        variants.addAll(['${parts[0]}-$p1', '${parts[0]}/$p1', '$p1-${parts[0]}', '$p1/${parts[0]}']);
+      } else if (parts[1].length == 4) {
+        variants.addAll(['${parts[1]}-$p0', '${parts[1]}/$p0', '$p0-${parts[1]}', '$p0/${parts[1]}']);
+      }
+    }
+    return variants.toList();
+  }
+
+
+
 
 
   Future<void> _executeSearch() async {
@@ -1013,7 +1070,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       setState(() => _busy = true);
       try {
         final countRes = await _db!.rawQuery(
-          'SELECT COUNT(*) AS cnt FROM users WHERE governorate = ?',
+          'SELECT COUNT(*) AS cnt FROM users WHERE TRIM(governorate) = ?',
           [_govVal],
         );
         final int popCount = (countRes.first['cnt'] as int?) ?? 0;
@@ -1066,12 +1123,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       logParts.add('أم: $mn');
     }
     if (bd.isNotEmpty) {
-      where.add('birth_date LIKE ?');
-      params.add('%$bd%');
+      final bdVariants = _buildBirthDateVariants(bd);
+      final orClauses = bdVariants.map((_) => 'birth_date LIKE ?').join(' OR ');
+      where.add('($orClauses)');
+      for (final v in bdVariants) {
+        params.add('%$v%');
+      }
       logParts.add('ميلاد: $bd');
     }
     if (_govVal != 'الكل') {
-      where.add('governorate = ?');
+      where.add('TRIM(governorate) = ?');
       params.add(_govVal);
       logParts.add('محافظة: $_govVal');
     }
@@ -1091,13 +1152,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _busy = true;
       _groupedFaceResults = [];
       _results = [];
+      _statusText = 'جاري البحث...';
     });
 
     try {
-      final sql = 'SELECT * FROM users WHERE ${where.join(' AND ')} LIMIT 300';
+      final sql = 'SELECT * FROM users WHERE ${where.join(' AND ')}';
       final rows = await _db!.rawQuery(sql, params);
       final mutable = rows.map((e) => Map<String, dynamic>.from(e)).toList();
-      if (mounted) setState(() => _results = mutable);
+      if (mounted) {
+        setState(() {
+          _results = mutable;
+          _statusText = 'عدد النتائج المطابقة: ${_formatNumberWithCommas(mutable.length)} نتيجة';
+        });
+      }
       await _recordActivity('بحث نصي', logParts.join(' | '), mutable.length);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في البحث: $e')));
@@ -1157,7 +1224,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 maxLines: 6,
                 keyboardType: TextInputType.multiline,
                 decoration: const InputDecoration(
-                  hintText: '400001301\n400001467\n266489707',
                   border: OutlineInputBorder(),
                   filled: true,
                   fillColor: Color(0xFF0F172A),
@@ -1186,6 +1252,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+
+
+
+
+
 
   List<dynamic> _extractIdsFromText(String raw) {
     final matches = RegExp(r'\d{5,15}').allMatches(raw);
@@ -1274,7 +1346,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final List<dynamic> queryParams = [...chunk];
 
         if (_govVal != 'الكل') {
-          whereParts.add('governorate = ?');
+          whereParts.add('TRIM(governorate) = ?');
           queryParams.add(_govVal);
         }
 
@@ -1308,6 +1380,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+
+
+
 
   Future<List<DetectedFaceItem>?> _showFaceSelectionDialog(
     List<DetectedFaceItem> detectedFaces, {
@@ -1479,6 +1555,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+
+
+
+
+
+
   Future<void> _executeGroupedFaceMatch({
     required List<DetectedFaceItem> chosenFaces,
     required String actionLogType,
@@ -1613,6 +1695,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       actionLogDetail: 'صورة: ${p.basename(picked.path)}',
     );
   }
+
+
+
+
+
+
 
   Future<void> _searchByVideo() async {
     if (!await _ensureDbReady()) {
@@ -1890,7 +1978,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-
   Future<void> _exportExcel() async {
     final List<Map<String, dynamic>> exportList = [];
     if (_groupedFaceResults.isNotEmpty) {
@@ -1965,14 +2052,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_db != null && (isAdmin || perms['view_relations'] == true)) {
       try {
         final rel1 = await _db!.rawQuery(
-          'SELECT r.type, u.* FROM relations r JOIN users u ON r.id_2 = u.id WHERE r.id_1 = ?',
+          'SELECT r.type AS rel_type, u.* FROM relations r JOIN users u ON r.id_2 = u.id WHERE r.id_1 = ?',
           [uid],
         );
         final rel2 = await _db!.rawQuery(
-          'SELECT r.type, u.* FROM relations r JOIN users u ON r.id_1 = u.id WHERE r.id_2 = ?',
+          'SELECT r.type AS rel_type, u.* FROM relations r JOIN users u ON r.id_1 = u.id WHERE r.id_2 = ?',
           [uid],
         );
-        familyRows = [...rel1, ...rel2];
+
+        final Set<String> seenRelIds = {uid.toString()};
+
+        for (final r in rel1) {
+          final relId = (r['id'] ?? '').toString();
+          if (relId.isEmpty || seenRelIds.contains(relId)) continue;
+          final t = (r['rel_type'] ?? '').toString().trim();
+
+          if (t.contains('زوج') || t == 'أب' || t == 'اب' || t == 'أم' || t == 'ام') {
+            seenRelIds.add(relId);
+            final m = Map<String, dynamic>.from(r);
+            m['type'] = t;
+            familyRows.add(m);
+          } else if (t.contains('ابن') || t.contains('بنت') || t.contains('ابنة')) {
+            if (_isUnmarriedChild(r['marital_status'])) {
+              seenRelIds.add(relId);
+              final m = Map<String, dynamic>.from(r);
+              m['type'] = t;
+              familyRows.add(m);
+            }
+          }
+        }
+
+        for (final r in rel2) {
+          final relId = (r['id'] ?? '').toString();
+          if (relId.isEmpty || seenRelIds.contains(relId)) continue;
+          final t = (r['rel_type'] ?? '').toString().trim();
+
+          if (t.contains('زوج')) {
+            seenRelIds.add(relId);
+            final m = Map<String, dynamic>.from(r);
+            m['type'] = t;
+            familyRows.add(m);
+          } else if (t == 'أب' || t == 'اب' || t == 'أم' || t == 'ام') {
+            if (_isUnmarriedChild(r['marital_status'])) {
+              seenRelIds.add(relId);
+              final m = Map<String, dynamic>.from(r);
+              m['type'] = 'ابن / ابنة';
+              familyRows.add(m);
+            }
+          } else if (t.contains('ابن') || t.contains('بنت') || t.contains('ابنة')) {
+            seenRelIds.add(relId);
+            final m = Map<String, dynamic>.from(r);
+            m['type'] = 'أب / أم';
+            familyRows.add(m);
+          }
+        }
       } catch (_) {}
     }
 
@@ -1983,7 +2116,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         backgroundColor: const Color(0xFF1E293B),
         title: Row(
           children: [
-            Expanded(child: Text(fullName, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16))),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(fullName, maxLines: 1, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16, fontWeight: FontWeight.bold)),
+                ),
+              ),
+            ),
             IconButton(
               icon: const Icon(Icons.share, color: Color(0xFF22C55E)),
               tooltip: 'مشاركة البيانات',
@@ -2030,7 +2172,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       color: const Color(0xFF0F172A),
                       child: ListTile(
                         dense: true,
-                        title: Text(rName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                        title: Align(
+                          alignment: Alignment.centerRight,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Text(rName, maxLines: 1, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
                         subtitle: Text('الصلة: ${fr['type'] ?? '-'} | هوية: ${fr['id']} | ميلاد: ${fr['birth_date'] ?? '-'}', style: const TextStyle(fontSize: 11)),
                         trailing: IconButton(
                           icon: const Icon(Icons.copy, size: 16, color: Colors.white60),
@@ -2057,19 +2206,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Row(
         children: [
           Text('$label: ', style: const TextStyle(color: Colors.white60, fontSize: 13)),
-          Expanded(child: Text(val, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13))),
-          if (canCopy)
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(val, maxLines: 1, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              ),
+            ),
+          ),
+          if (canCopy) ...[
+            const SizedBox(width: 6),
             IconButton(
               icon: const Icon(Icons.copy, size: 16, color: Color(0xFF38BDF8)),
               padding: EdgeInsets.zero,
               constraints: const BoxConstraints(),
               onPressed: () => _copyToClipboard(val, label),
             ),
+          ],
         ],
       ),
     );
   }
-
 
   Widget _buildPersonResultCard(Map<String, dynamic> r, {bool isTopMatch = false}) {
     final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
@@ -2102,17 +2261,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         title: Row(
           children: [
             Expanded(
-              child: Text(
-                fullName,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    fullName,
+                    maxLines: 1,
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                ),
               ),
             ),
-            if (isTopMatch && sim != null)
+            if (isTopMatch && sim != null) ...[
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xFF16A34A), borderRadius: BorderRadius.circular(6)),
                 child: const Text('الأكثر تطابقاً', style: TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.bold)),
               ),
+            ],
           ],
         ),
         subtitle: Column(
@@ -2322,10 +2491,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           const SizedBox(width: 8),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              value: _govVal,
+                              value: _govOptions.contains(_govVal) ? _govVal : 'الكل',
                               dropdownColor: const Color(0xFF1E293B),
                               decoration: const InputDecoration(labelText: 'المحافظة', isDense: true, border: OutlineInputBorder()),
-                              items: ['الكل', 'غزة', 'الشمال', 'الوسطى', 'خانيونس', 'رفح']
+                              items: _govOptions
                                   .map((g) => DropdownMenuItem(value: g, child: Text(g, style: const TextStyle(fontSize: 13))))
                                   .toList(),
                               onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
@@ -2379,6 +2548,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                         ],
                       ),
+
                       if (isAdmin || perms['face_search'] == true || perms['video_search'] == true) ...[
                         const SizedBox(height: 8),
                         Row(
@@ -2419,6 +2589,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            if (_results.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                color: const Color(0xFF1E293B),
+                child: Row(
+                  children: [
+                    const Icon(Icons.format_list_numbered, size: 16, color: Color(0xFF22C55E)),
+                    const SizedBox(width: 6),
+                    Text(
+                      'إجمالي النتائج المطابقة: ${_formatNumberWithCommas(_results.length)}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF22C55E)),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: _groupedFaceResults.isNotEmpty
                   ? ListView.builder(
