@@ -1267,7 +1267,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     try {
       final imgBytes = await File(picked.path).readAsBytes();
-      final matches = await _faceService.searchByImage(
+      final matches = await _faceService.searchFace(
         imageBytes: imgBytes,
         faceDataDir: _faceDir,
         topK: 30,
@@ -1348,7 +1348,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final matches = await _faceService.searchByVideo(
+      final matches = await _faceService.searchVideo(
         videoPath: picked.path,
         faceDataDir: _faceDir,
         topK: 40,
