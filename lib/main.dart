@@ -1769,7 +1769,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         MaterialPageRoute(
                           builder: (_) => PermissionsPage(
                             cfg: widget.cfg,
-                            onLog: (act, det) => _recordActivity(act, det, 0),
+                            onLog: (act, det, cnt) => _recordActivity(act, det, cnt),
                           ),
                         ),
                       ),
@@ -1784,7 +1784,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => ActivityLogsPage(db: _db, isAdmin: isAdmin),
+                            builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin),
                           ),
                         );
                       },
