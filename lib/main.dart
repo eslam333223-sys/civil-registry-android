@@ -2192,7 +2192,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     );
                   }),
-
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+        ],
+      ),
+    );
+  }
   Widget _detailRow(String label, String val, {bool canCopy = false}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
