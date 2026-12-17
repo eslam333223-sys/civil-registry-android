@@ -1566,6 +1566,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required String actionLogType,
     required String actionLogDetail,
   }) async {
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      return;
+    }
     if (!await _checkAndConsumeQueryQuota(count: chosenFaces.length)) return;
 
     setState(() {
