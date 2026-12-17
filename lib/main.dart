@@ -1632,7 +1632,46 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
-
+  Future<ImageSource?> _pickMediaSourceDialog({required bool isVideo}) async {
+    return await showDialog<ImageSource>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: Row(
+          children: [
+            Icon(isVideo ? Icons.videocam : Icons.camera_alt, color: const Color(0xFF38BDF8)),
+            const SizedBox(width: 8),
+            Text(
+              isVideo ? 'مصدر الفيديو' : 'مصدر الصورة',
+              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        content: Text(
+          isVideo ? 'اختر طريقة إدخال الفيديو للتعرف على الوجوه:' : 'اختر طريقة إدخال الصورة للتعرف على الوجوه:',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: const Text('إلغاء', style: TextStyle(color: Colors.redAccent)),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, ImageSource.gallery),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF334155), foregroundColor: Colors.white),
+            icon: const Icon(Icons.photo_library, size: 18),
+            label: const Text('المعرض'),
+          ),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, ImageSource.camera),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+            icon: Icon(isVideo ? Icons.videocam : Icons.camera_alt, size: 18),
+            label: const Text('الكاميرا'),
+          ),
+        ],
+      ),
+    );
+  }
   Future<void> _searchByFaceImage() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -1647,7 +1686,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _faceDir = foundDir;
 
     final picker = ImagePicker();
-    final picked = await picker.pickImage(source: ImageSource.gallery);
+    final source = await _pickMediaSourceDialog(isVideo: false);
+    if (source == null) return;
+    final picked = await picker.pickImage(source: source);
     if (picked == null) return;
 
     setState(() {
@@ -1716,7 +1757,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _faceDir = foundDir;
 
     final picker = ImagePicker();
-    final picked = await picker.pickVideo(source: ImageSource.gallery);
+    final source = await _pickMediaSourceDialog(isVideo: true);
+    if (source == null) return;
+    final picked = await picker.pickVideo(source: source);
     if (picked == null) return;
 
     _cancelVideoScan = false;
