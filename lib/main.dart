@@ -2172,6 +2172,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       color: const Color(0xFF0F172A),
                       child: ListTile(
                         dense: true,
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showDetails(fr);
+                        },
                         title: Align(
                           alignment: Alignment.centerRight,
                           child: FittedBox(
@@ -2188,17 +2192,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     );
                   }),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-        ],
-      ),
-    );
-  }
 
   Widget _detailRow(String label, String val, {bool canCopy = false}) {
     return Padding(
