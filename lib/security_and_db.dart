@@ -8,7 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
 const String kOwnerLine1 = 'المالك والمصمم: Anas';
-const String kOwnerLine2 = ' الجرائم الإلكترونية _دائرة المباحث العامة ';
+const String kOwnerLine2 = ' نسخة خاصة  ';
 const String kSecretMasterKey = 'MA_CIVIL_REGISTRY_2026_PRIVATE_SECRET_KEY_#9988';
 const String kHeaderMagic = 'SQLite format 3\x00';
 const String kLockMagic = 'MA_LOCKED_DB_V1\x00';
