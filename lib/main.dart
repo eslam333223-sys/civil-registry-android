@@ -2114,18 +2114,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           if (relId.isEmpty || seenRelIds.contains(relId)) continue;
           final t = (r['rel_type'] ?? '').toString().trim();
 
-          if (t.contains('زوج') || t == 'أب' || t == 'اب' || t == 'أم' || t == 'ام') {
+          if (t.contains('زوج') ||
+              t == 'أب' ||
+              t == 'اب' ||
+              t == 'أم' ||
+              t == 'ام' ||
+              t.contains('ابن') ||
+              t.contains('بنت') ||
+              t.contains('ابنة')) {
             seenRelIds.add(relId);
             final m = Map<String, dynamic>.from(r);
             m['type'] = t;
             familyRows.add(m);
-          } else if (t.contains('ابن') || t.contains('بنت') || t.contains('ابنة')) {
-            if (_isUnmarriedChild(r['marital_status'])) {
-              seenRelIds.add(relId);
-              final m = Map<String, dynamic>.from(r);
-              m['type'] = t;
-              familyRows.add(m);
-            }
           }
         }
 
@@ -2140,12 +2140,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             m['type'] = t;
             familyRows.add(m);
           } else if (t == 'أب' || t == 'اب' || t == 'أم' || t == 'ام') {
-            if (_isUnmarriedChild(r['marital_status'])) {
-              seenRelIds.add(relId);
-              final m = Map<String, dynamic>.from(r);
-              m['type'] = 'ابن / ابنة';
-              familyRows.add(m);
-            }
+            seenRelIds.add(relId);
+            final m = Map<String, dynamic>.from(r);
+            m['type'] = 'ابن / ابنة';
+            familyRows.add(m);
           } else if (t.contains('ابن') || t.contains('بنت') || t.contains('ابنة')) {
             seenRelIds.add(relId);
             final m = Map<String, dynamic>.from(r);
