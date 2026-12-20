@@ -88,36 +88,108 @@ jobs:
       - name: Get Dependencies & Build APK
         run: |
           python3 - << 'PYEOF'
-          import re
           with open("lib/main.dart", "r", encoding="utf-8", errors="ignore") as f:
               s = f.read()
           for bad in ["\u2018", "\u2019", "\u201c", "\u201d", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\ufeff"]:
               s = s.replace(bad, "'" if bad in ["\u2018", "\u2019"] else ('"' if bad in ["\u201c", "\u201d"] else ""))
-          s = re.sub(
-              r"controller:\s*_mobileCtrl[\s\S]*?onPressed:\s*_searchByMobile[\s\S]*?SizedBox\(height:\s*8\)",
-              """controller: _mobileCtrl,
-                            keyboardType: TextInputType.phone,
-                            onSubmitted: (_) => _searchByMobile(),
-                            decoration: const InputDecoration(labelText: "رقم الجوال", isDense: true, border: OutlineInputBorder()),
+          start_tag = "if (canViewMobile) ...["
+          end_tag = "if (isAdmin || perms['face_search'] == true || perms['video_search'] == true) ...["
+          i1 = s.rfind(start_tag)
+          i2 = s.rfind(end_tag)
+          if i1 != -1 and i2 != -1 and i2 > i1:
+              clean_block = '''if (canViewMobile) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _mobileCtrl,
+                              keyboardType: TextInputType.phone,
+                              onSubmitted: (_) => _searchByMobile(),
+                              decoration: const InputDecoration(labelText: "رقم الجوال", isDense: true, border: OutlineInputBorder()),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 105,
+                            child: ElevatedButton.icon(
+                              onPressed: _searchByMobile,
+                              icon: const Icon(Icons.phone_android, size: 16),
+                              label: const Text("بالجوال", style: TextStyle(fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF0D9488), foregroundColor: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: _smallField(_fNameCtrl, "الاسم الأول")),
+                        const SizedBox(width: 6),
+                        Expanded(child: _smallField(_sNameCtrl, "اسم الأب")),
+                        const SizedBox(width: 6),
+                        Expanded(child: _smallField(_tNameCtrl, "اسم الجد")),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(child: _smallField(_lNameCtrl, "العائلة")),
+                        const SizedBox(width: 6),
+                        Expanded(child: _smallField(_motherCtrl, "اسم الأم")),
+                        const SizedBox(width: 6),
+                        Expanded(child: _smallField(_birthCtrl, "سنة الميلاد")),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<String>(
+                            value: _govVal,
+                            isDense: true,
+                            decoration: const InputDecoration(labelText: "المحافظة", isDense: true, border: OutlineInputBorder()),
+                            items: _govOptions.map((g) => DropdownMenuItem(value: g, child: Text(g, style: TextStyle(fontSize: 12)))).toList(),
+                            onChanged: (v) => setState(() => _govVal = v ?? "الكل"),
                           ),
                         ),
                         const SizedBox(width: 8),
-                        SizedBox(
-                          width: 105,
-                          child: ElevatedButton.icon(
-                            onPressed: _searchByMobile,
-                            icon: const Icon(Icons.phone_android, size: 16),
-                            label: const Text("بالجوال", style: TextStyle(fontWeight: FontWeight.bold)),
-                            style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF0D9488), foregroundColor: Colors.white),
-                          ),
+                        Column(
+                          children: [
+                            SizedBox(
+                              width: 125,
+                              child: ElevatedButton.icon(
+                                onPressed: _executeSearch,
+                                icon: const Icon(Icons.search, size: 17),
+                                label: const Text("بحث بالاسم", style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Color(0xFF16A34A),
+                                  foregroundColor: Colors.white,
+                                  padding: EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            SizedBox(
+                              width: 125,
+                              child: ElevatedButton.icon(
+                                onPressed: _clearSearchFields,
+                                icon: const Icon(Icons.cleaning_services, size: 15),
+                                label: const Text("مسح الحقول", style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Color(0xFF475569),
+                                  foregroundColor: Colors.white,
+                                  padding: EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
-                  const SizedBox(height: 8)""",
-              s,
-              count=1
-          )
+                    '''
+              s = s[:i1] + clean_block + s[i2:]
           with open("lib/main.dart", "w", encoding="utf-8") as f:
               f.write(s)
           PYEOF
