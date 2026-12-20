@@ -87,6 +87,16 @@ jobs:
           '
       - name: Get Dependencies & Build APK
         run: |
+          python3 -c '
+          import glob
+          for path in glob.glob("lib/*.dart"):
+              with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                  s = f.read()
+              for bad in ["\u2018", "\u2019", "\u201c", "\u201d", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\ufeff"]:
+                  s = s.replace(bad, "\x27" if bad in ["\u2018", "\u2019"] else ("\x22" if bad in ["\u201c", "\u201d"] else ""))
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(s)
+          '
           BUILD_NUM=${{ github.run_number }}
           echo "Building Version: 1.0.${BUILD_NUM}+${BUILD_NUM}"
           flutter pub get
