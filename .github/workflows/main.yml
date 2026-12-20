@@ -45,6 +45,7 @@ jobs:
           if kt_files:
               kt_code = """package com.abdelal.civilregistry.civil_registry_app
 
+          import android.os.Build
           import android.os.SystemClock
           import android.view.WindowManager
           import io.flutter.embedding.android.FlutterActivity
@@ -66,6 +67,14 @@ jobs:
                           result.success(true)
                       } else if (call.method == "getUptimeMs") {
                           result.success(SystemClock.elapsedRealtime())
+                      } else if (call.method == "getAppVersion") {
+                          try {
+                              val pInfo = packageManager.getPackageInfo(packageName, 0)
+                              val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pInfo.longVersionCode else pInfo.versionCode.toLong()
+                              result.success("${pInfo.versionName} (#$vCode)")
+                          } catch (e: Exception) {
+                              result.success("")
+                          }
                       } else {
                           result.notImplemented()
                       }
