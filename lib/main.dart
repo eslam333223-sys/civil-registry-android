@@ -1869,7 +1869,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final List<Map<String, dynamic>> groupRows = [];
         for (final m in matches) {
           final rawId = m.id;
-          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [int.tryParse(rawId) ?? rawId]);
+          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [rawId]);
           if (rows.isNotEmpty) {
             final copy = Map<String, dynamic>.from(rows.first);
             copy['_sim'] = (m.score * 100).toStringAsFixed(1);
@@ -2011,7 +2011,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final List<Map<String, dynamic>> groupRows = [];
         for (final m in matches) {
           final rawId = m.id;
-          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [int.tryParse(rawId) ?? rawId]);
+          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [rawId]);
           if (rows.isNotEmpty) {
             final copy = Map<String, dynamic>.from(rows.first);
             copy['_sim'] = (m.score * 100).toStringAsFixed(1);
