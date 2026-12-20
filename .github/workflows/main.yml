@@ -87,16 +87,40 @@ jobs:
           '
       - name: Get Dependencies & Build APK
         run: |
-          python3 -c '
-          import glob
-          for path in glob.glob("lib/*.dart"):
-              with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                  s = f.read()
-              for bad in ["\u2018", "\u2019", "\u201c", "\u201d", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\ufeff"]:
-                  s = s.replace(bad, "\x27" if bad in ["\u2018", "\u2019"] else ("\x22" if bad in ["\u201c", "\u201d"] else ""))
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(s)
-          '
+          python3 - << 'PYEOF'
+          import re
+          with open("lib/main.dart", "r", encoding="utf-8", errors="ignore") as f:
+              s = f.read()
+          for bad in ["\u2018", "\u2019", "\u201c", "\u201d", "\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\ufeff"]:
+              s = s.replace(bad, "'" if bad in ["\u2018", "\u2019"] else ('"' if bad in ["\u201c", "\u201d"] else ""))
+          s = re.sub(
+              r"controller:\s*_mobileCtrl[\s\S]*?onPressed:\s*_searchByMobile[\s\S]*?SizedBox\(height:\s*8\)",
+              """controller: _mobileCtrl,
+                            keyboardType: TextInputType.phone,
+                            onSubmitted: (_) => _searchByMobile(),
+                            decoration: const InputDecoration(labelText: "رقم الجوال", isDense: true, border: OutlineInputBorder()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 105,
+                          child: ElevatedButton.icon(
+                            onPressed: _searchByMobile,
+                            icon: const Icon(Icons.phone_android, size: 16),
+                            label: const Text("بالجوال", style: TextStyle(fontWeight: FontWeight.bold)),
+                            style: ElevatedButton.styleFrom(backgroundColor: Color(0xFF0D9488), foregroundColor: Colors.white),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 8)""",
+              s,
+              count=1
+          )
+          with open("lib/main.dart", "w", encoding="utf-8") as f:
+              f.write(s)
+          PYEOF
           BUILD_NUM=${{ github.run_number }}
           echo "Building Version: 1.0.${BUILD_NUM}+${BUILD_NUM}"
           flutter pub get
