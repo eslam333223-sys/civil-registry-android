@@ -252,13 +252,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Map<String, dynamic> get perms => Map<String, dynamic>.from(widget.userObj['perms'] ?? {});
   String get displayName => (widget.userObj['display_name'] ?? widget.username).toString();
   bool get canViewMobile => isAdmin || perms['view_mobile'] == true;
+  String _appVersionLabel = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _dbEncryptedMode = widget.cfg.data['db_encrypted'] == true;
     applyScreenSecurity(isAdmin ? false : (perms['prevent_screenshot'] == true));
+    _loadAppVersion();
     _autoFindAndConnectDb();
+  }
+
+  Future<void> _loadAppVersion() async {
+    if (!Platform.isAndroid) return;
+    try {
+      const channel = MethodChannel('com.abdelal.civilregistry/security');
+      final ver = await channel.invokeMethod<String>('getAppVersion');
+      if (ver != null && ver.isNotEmpty && mounted) {
+        setState(() => _appVersionLabel = ver);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -559,7 +573,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _statusText = 'اضغط "اختيار القاعدة" لتحديد ملف قاعدة البيانات');
   }
-
   Future<void> _pickDatabaseFile() async {
     await _ensureStoragePermission();
     setState(() => _busy = true);
@@ -704,6 +717,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
   }
+
   Future<void> _linkFaceIndexFolder() async {
     await _ensureStoragePermission();
     final autoFound = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
@@ -911,94 +925,216 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return null;
   }
 
-  Future<void> _optimizeDbIndexes() async {
+  Future<void> _optimizeDatabase() async {
+    if (!isAdmin || _dbPath.isEmpty) return;
     if (!await _ensureDbReady()) return;
     setState(() => _busy = true);
     try {
-      const queries = [
-        'CREATE INDEX IF NOT EXISTS idx_users_id ON users(id);',
-        'CREATE INDEX IF NOT EXISTS idx_users_fname ON users(f_name);',
-        'CREATE INDEX IF NOT EXISTS idx_users_sname ON users(sec_name);',
-        'CREATE INDEX IF NOT EXISTS idx_users_tname ON users(third_name);',
-        'CREATE INDEX IF NOT EXISTS idx_users_lname ON users(l_name);',
-        'CREATE INDEX IF NOT EXISTS idx_users_gov ON users(governorate);',
-        'CREATE INDEX IF NOT EXISTS idx_users_birth ON users(birth_date);',
-        'CREATE INDEX IF NOT EXISTS idx_rel_id1 ON relations(id_1);',
-        'CREATE INDEX IF NOT EXISTS idx_rel_id2 ON relations(id_2);',
-        'CREATE INDEX IF NOT EXISTS idx_img_uid ON user_images(user_id);',
-      ];
-      for (final q in queries) {
-        try {
-          await _db!.execute(q);
-        } catch (_) {}
-      }
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_id ON users(id);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_fname ON users(f_name);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_sname ON users(sec_name);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_tname ON users(third_name);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_lname ON users(l_name);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_mother ON users(CI_MOTHER_ARB);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_birth ON users(birth_date);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_users_gov ON users(governorate);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_rel_id1 ON relations(id_1);');
+      await _db!.execute('CREATE INDEX IF NOT EXISTS idx_rel_id2 ON relations(id_2);');
       await MobileDirectoryManager.initTable(_db!);
-      await _recordActivity('تسريع/تشفير القاعدة', 'إنشاء فهارس تسريع البحث', 0);
+      await _recordActivity('تسريع القاعدة', 'بناء الفهارس لتسريع البحث: ${p.basename(_dbPath)}', 0);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم إنشاء فهارس التسريع بنجاح! البحث أصبح لحظياً.')),
+          const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم بناء الفهارس وتسريع قاعدة البيانات بنجاح!')),
         );
       }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _toggleEncryption() async {
-    if (_dbPath.isEmpty || !await File(_dbPath).exists()) return;
+  Future<void> _toggleDatabaseEncryption() async {
+    if (!isAdmin || _dbPath.isEmpty) return;
     setState(() => _busy = true);
     try {
-      if (_db != null && _db!.isOpen) {
-        await _db!.close();
-        _db = null;
-      }
-
       if (_dbEncryptedMode) {
+        final ctrl = TextEditingController();
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: const Text('فك تشفير القاعدة نهائياً', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
+            content: TextField(controller: ctrl, obscureText: true, decoration: const InputDecoration(labelText: 'أدخل كلمة مرور المالك')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              ElevatedButton(
+                onPressed: () {
+                  final adminPw = widget.cfg.data['users']?['admin']?['password'] ?? sha256Hex('8883277');
+                  if (sha256Hex(ctrl.text) == adminPw) {
+                    Navigator.pop(ctx, true);
+                  }
+                },
+                child: const Text('فك التشفير'),
+              ),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        if (_db != null && _db!.isOpen) {
+          await _db!.close();
+          _db = null;
+        }
         await SecurityManager.toggleDbLock(_dbPath, lock: false);
         _dbEncryptedMode = false;
         widget.cfg.data['db_encrypted'] = false;
         await widget.cfg.save();
-        await _openDatabasePath(_dbPath, isAuto: true);
-        await _recordActivity('تسريع/تشفير القاعدة', 'فك تشفير قاعدة البيانات', 0);
+        await _openDatabasePath(_dbPath, isAuto: false);
+        await _recordActivity('تشفير القاعدة', 'فك تشفير القاعدة: ${p.basename(_dbPath)}', 0);
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(backgroundColor: Color(0xFF0284C7), content: Text('تم فك تشفير القاعدة نهائياً.')),
-          );
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم فك تشفير قاعدة البيانات.')));
         }
       } else {
+        await _recordActivity('تشفير القاعدة', 'تشفير وقفل القاعدة لحماية الملكية: ${p.basename(_dbPath)}', 0);
+        if (_db != null && _db!.isOpen) {
+          await _db!.close();
+          _db = null;
+        }
         await SecurityManager.toggleDbLock(_dbPath, lock: true);
         _dbEncryptedMode = true;
         widget.cfg.data['db_encrypted'] = true;
         await widget.cfg.save();
-        await _openDatabasePath(_dbPath, isAuto: true);
-        await _recordActivity('تسريع/تشفير القاعدة', 'تشفير وقفل قاعدة البيانات', 0);
+        await _openDatabasePath(_dbPath, isAuto: false);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(backgroundColor: Color(0xFFD97706), content: Text('تم قفل وتشفير القاعدة! محمية تماماً من أي تطبيق خارجي.')),
+            const SnackBar(
+              backgroundColor: Color(0xFF0F766E),
+              content: Text('تم تشفير القاعدة لحماية ملكيتها! تعمل داخل التطبيق بسرعة كاملة وتُقفل تلقائياً عند النقل أو الإغلاق.'),
+            ),
           );
         }
       }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _searchById() async {
-    final uid = _idCtrl.text.trim();
-    if (uid.isEmpty || !await _ensureDbReady()) return;
-    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
-    setState(() => _busy = true);
-    try {
-      final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [uid]);
-      final rows = await _enrichRowsWithMobile(rawRows.map((e) => Map<String, dynamic>.from(e)).toList());
-      setState(() {
-        _groupedFaceResults = [];
-        _results = rows;
-      });
-      await _recordActivity('بحث بالهوية', 'استعلام برقم الهوية: $uid', rows.length);
-    } finally {
-      setState(() => _busy = false);
+  void _clearSearchFields() {
+    setState(() {
+      _idCtrl.clear();
+      _mobileCtrl.clear();
+      _fNameCtrl.clear();
+      _sNameCtrl.clear();
+      _tNameCtrl.clear();
+      _lNameCtrl.clear();
+      _motherCtrl.clear();
+      _birthCtrl.clear();
+      _govVal = 'الكل';
+      _results = [];
+      _groupedFaceResults = [];
+      _statusText = 'تم مسح حقول البحث.';
+    });
+  }
+
+  String _formatNumberWithCommas(int number) {
+    return number.toString().replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (Match m) => '${m[1]},',
+    );
+  }
+
+
+  Future<void> _showGovernoratePopulationDialog(String govName, int totalCount) async {
+    final formattedCount = _formatNumberWithCommas(totalCount);
+    if (!mounted) return;
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: Row(
+          children: [
+            const Icon(Icons.groups, color: Color(0xFF38BDF8)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'عدد سكان محافظة $govName',
+                style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Container(
+          padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SelectableText(
+                formattedCount,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 34,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF22C55E),
+                  letterSpacing: 1.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () => _copyToClipboard(totalCount.toString(), 'عدد السكان'),
+            icon: const Icon(Icons.copy, size: 18, color: Color(0xFF38BDF8)),
+            label: const Text('نسخ الرقم'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<String> _buildBirthDateVariants(String input) {
+    final clean = input.trim();
+    if (clean.isEmpty) return [];
+    final Set<String> variants = {clean};
+
+    variants.add(clean.replaceAll('/', '-').replaceAll('.', '-'));
+    variants.add(clean.replaceAll('-', '/').replaceAll('.', '/'));
+    variants.add(clean.replaceAll('-', '.').replaceAll('/', '.'));
+
+    final parts = clean.split(RegExp(r'[-/.]'));
+    if (parts.length == 3) {
+      final p0 = parts[0].padLeft(2, '0');
+      final p1 = parts[1].padLeft(2, '0');
+      final p2 = parts[2].padLeft(2, '0');
+      if (parts[0].length == 4) {
+        final y = parts[0];
+        variants.addAll(['$y-$p1-$p2', '$y/$p1/$p2', '$y.$p1.$p2', '$p2-$p1-$y', '$p2/$p1/$y', '$p2.$p1.$y']);
+      } else if (parts[2].length == 4) {
+        final y = parts[2];
+        variants.addAll(['$y-$p1-$p0', '$y/$p1/$p0', '$y.$p1.$p0', '$p0-$p1-$y', '$p0/$p1/$y', '$p0.$p1.$y']);
+      }
+    } else if (parts.length == 2) {
+      final p0 = parts[0].padLeft(2, '0');
+      final p1 = parts[1].padLeft(2, '0');
+      if (parts[0].length == 4) {
+        variants.addAll(['${parts[0]}-$p1', '${parts[0]}/$p1', '$p1-${parts[0]}', '$p1/${parts[0]}']);
+      } else if (parts[1].length == 4) {
+        variants.addAll(['${parts[1]}-$p0', '${parts[1]}/$p0', '$p0-${parts[1]}', '$p0/${parts[1]}']);
+      }
     }
+    return variants.toList();
   }
 
   Future<void> _searchByMobile() async {
@@ -1007,37 +1143,49 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى إدخال رقم الجوال أولاً.')));
       return;
     }
-    if (!await _ensureDbReady()) return;
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      return;
+    }
     if (!canViewMobile) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية البحث برقم الجوال.')));
       return;
     }
     if (!await _checkAndConsumeQueryQuota(count: 1)) return;
 
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _groupedFaceResults = [];
+      _results = [];
+      _statusText = 'جاري البحث برقم الجوال...';
+    });
+
     try {
       final mobMatches = await MobileDirectoryManager.searchByPhone(_db!, mobQ);
       if (mobMatches.isEmpty) {
-        setState(() {
-          _groupedFaceResults = [];
-          _results = [];
-        });
-        await _recordActivity('بحث بالهوية', 'بحث برقم الجوال (غير موجود): $mobQ', 0);
         if (mounted) {
+          setState(() => _statusText = 'رقم الجوال ($mobQ) غير مسجل في كشف الجوالات.');
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('رقم الجوال ($mobQ) غير مسجل في كشف الجوالات.')));
         }
+        await _recordActivity('بحث بالهوية', 'بحث برقم الجوال (غير موجود): $mobQ', 0);
         return;
       }
 
-      final Set<String> idVariants = {};
+      final Set<dynamic> idVariants = {};
       final Map<String, Map<String, dynamic>> mobByNormId = {};
       for (final m in mobMatches) {
         final rawId = (m['id_num'] ?? '').toString().trim();
         final normId = MobileDirectoryManager.normalizeId(rawId);
-        if (rawId.isNotEmpty) idVariants.add(rawId);
+        if (rawId.isNotEmpty) {
+          idVariants.add(rawId);
+          final parsed = int.tryParse(rawId);
+          if (parsed != null) idVariants.add(parsed);
+        }
         if (normId.isNotEmpty) {
           idVariants.add(normId);
           idVariants.add('0$normId');
+          final parsedNorm = int.tryParse(normId);
+          if (parsedNorm != null) idVariants.add(parsedNorm);
           mobByNormId.putIfAbsent(normId, () => m);
         }
       }
@@ -1052,10 +1200,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final end = (i + chunkSize < idList.length) ? i + chunkSize : idList.length;
           final chunk = idList.sublist(i, end);
           final placeholders = List.filled(chunk.length, '?').join(',');
-          final dbRows = await _db!.rawQuery(
-            RegistryQueries.buildUsersSelectSql('u.id IN ($placeholders)'),
-            chunk,
-          );
+          final dbRows = await _db!.rawQuery('SELECT * FROM users WHERE id IN ($placeholders)', chunk);
           for (final r in dbRows) {
             final copy = Map<String, dynamic>.from(r);
             foundNormIds.add(MobileDirectoryManager.normalizeId(copy['id']));
@@ -1092,571 +1237,819 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
 
       final enriched = await _enrichRowsWithMobile(combinedRows);
-      setState(() {
-        _groupedFaceResults = [];
-        _results = enriched;
-      });
+      if (mounted) {
+        setState(() {
+          _results = enriched;
+          _statusText = 'عدد النتائج المطابقة للجوال ($mobQ): ${_formatNumberWithCommas(enriched.length)} نتيجة';
+        });
+      }
       await _recordActivity('بحث بالهوية', 'استعلام برقم الجوال: $mobQ', enriched.length);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في البحث بالجوال: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _searchByName() async {
-    if (!await _ensureDbReady()) return;
 
+  Future<void> _executeSearch() async {
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      return;
+    }
+
+    final idTxt = _idCtrl.text.trim();
+    final mobTxt = _mobileCtrl.text.trim();
     final fn = _fNameCtrl.text.trim();
     final sn = _sNameCtrl.text.trim();
     final tn = _tNameCtrl.text.trim();
     final ln = _lNameCtrl.text.trim();
     final mn = _motherCtrl.text.trim();
     final bd = _birthCtrl.text.trim();
-    final gov = _govVal == 'الكل' ? '' : _govVal.trim();
 
-    if (fn.isEmpty && sn.isEmpty && tn.isEmpty && ln.isEmpty && mn.isEmpty && bd.isEmpty && gov.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('أدخل اسماً أو تاريخ ميلاد أو اختر المحافظة أولاً')));
+    if (idTxt.isEmpty && mobTxt.isNotEmpty && fn.isEmpty && sn.isEmpty && tn.isEmpty && ln.isEmpty && mn.isEmpty && bd.isEmpty) {
+      await _searchByMobile();
       return;
     }
 
-    if (fn.isEmpty && sn.isEmpty && tn.isEmpty && ln.isEmpty && mn.isEmpty && bd.isEmpty && gov.isNotEmpty) {
-      await _showGovernorateStatsDialog(gov);
-      return;
-    }
+    final bool hasTextCriteria = idTxt.isNotEmpty ||
+        fn.isNotEmpty ||
+        sn.isNotEmpty ||
+        tn.isNotEmpty ||
+        ln.isNotEmpty ||
+        mn.isNotEmpty ||
+        bd.isNotEmpty;
 
-    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
-
-    final conds = <String>[];
-    final params = <dynamic>[];
-    final desc = <String>[];
-
-    void addNameCondition(String colName, String rawVal, String label) {
-      if (rawVal.isEmpty) return;
-      final vars = RegistryQueries.nameVariants(rawVal);
-      if (vars.length == 1) {
-        conds.add('TRIM(u.$colName) LIKE ?');
-        params.add('${vars.first}%');
-      } else {
-        final sub = vars.map((_) => 'TRIM(u.$colName) LIKE ?').join(' OR ');
-        conds.add('($sub)');
-        for (final v in vars) {
-          params.add('$v%');
+    if (!hasTextCriteria && _govVal != 'الكل') {
+      if (!await _checkAndConsumeQueryQuota(count: 1)) return;
+      setState(() => _busy = true);
+      try {
+        final countRes = await _db!.rawQuery(
+          'SELECT COUNT(*) AS cnt FROM users WHERE TRIM(governorate) = ?',
+          [_govVal],
+        );
+        final int popCount = (countRes.first['cnt'] as int?) ?? 0;
+        await _recordActivity('إحصاء محافظة', 'محافظة: $_govVal | العدد: $popCount', 1);
+        if (mounted) {
+          setState(() => _busy = false);
+          await _showGovernoratePopulationDialog(_govVal, popCount);
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => _busy = false);
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في حساب العدد: $e')));
         }
       }
-      desc.add('$label: $rawVal');
+      return;
     }
 
-    addNameCondition('f_name', fn, 'الأول');
-    addNameCondition('sec_name', sn, 'الأب');
-    addNameCondition('third_name', tn, 'الجد');
-    addNameCondition('l_name', ln, 'العائلة');
+    final List<String> where = [];
+    final List<dynamic> params = [];
+    final List<String> logParts = [];
 
+    if (idTxt.isNotEmpty) {
+      where.add('id = ?');
+      params.add(int.tryParse(idTxt) ?? idTxt);
+      logParts.add('هوية: $idTxt');
+    }
+    if (fn.isNotEmpty) {
+      where.add('f_name LIKE ?');
+      params.add('$fn%');
+      logParts.add('أول: $fn');
+    }
+    if (sn.isNotEmpty) {
+      where.add('sec_name LIKE ?');
+      params.add('$sn%');
+      logParts.add('أب: $sn');
+    }
+    if (tn.isNotEmpty) {
+      where.add('third_name LIKE ?');
+      params.add('$tn%');
+      logParts.add('جد: $tn');
+    }
+    if (ln.isNotEmpty) {
+      where.add('l_name LIKE ?');
+      params.add('$ln%');
+      logParts.add('عائلة: $ln');
+    }
     if (mn.isNotEmpty) {
-      final mVars = RegistryQueries.nameVariants(mn);
-      final sub = mVars.map((_) => 'TRIM(u.CI_MOTHER_ARB) LIKE ?').join(' OR ');
-      conds.add('($sub)');
-      for (final v in mVars) {
+      where.add('CI_MOTHER_ARB LIKE ?');
+      params.add('%$mn%');
+      logParts.add('أم: $mn');
+    }
+    if (bd.isNotEmpty) {
+      final bdVariants = _buildBirthDateVariants(bd);
+      final orClauses = bdVariants.map((_) => 'birth_date LIKE ?').join(' OR ');
+      where.add('($orClauses)');
+      for (final v in bdVariants) {
         params.add('%$v%');
       }
-      desc.add('الأم: $mn');
+      logParts.add('ميلاد: $bd');
+    }
+    if (_govVal != 'الكل') {
+      where.add('TRIM(governorate) = ?');
+      params.add(_govVal);
+      logParts.add('محافظة: $_govVal');
     }
 
-    if (bd.isNotEmpty) {
-      final bNorm = bd.replaceAll('/', '-').replaceAll('.', '-');
-      conds.add('(u.birth_date LIKE ? OR u.birth_date LIKE ?)');
-      params.addAll(['%$bd%', '%$bNorm%']);
-      desc.add('الميلاد: $bd');
+    if (where.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('أدخل حقل بحث واحد على الأقل أو اختر محافظة.')),
+        );
+      }
+      return;
     }
 
-    if (gov.isNotEmpty) {
-      conds.add('TRIM(u.governorate) LIKE ?');
-      params.add('%$gov%');
-      desc.add('المحافظة: $gov');
-    }
-
-    setState(() => _busy = true);
-    try {
-      final rawRows = await _db!.rawQuery(
-        RegistryQueries.buildUsersSelectSql(conds.join(' AND '), limitClause: 'LIMIT 1500'),
-        params,
-      );
-      final rows = await _enrichRowsWithMobile(rawRows.map((e) => Map<String, dynamic>.from(e)).toList());
-      setState(() {
-        _groupedFaceResults = [];
-        _results = rows;
-      });
-      await _recordActivity('بحث بالاسم', desc.join(' | '), rows.length);
-    } finally {
-      setState(() => _busy = false);
-    }
-  }
-
-  String _formatNumberWithCommas(int n) {
-    final s = n.toString();
-    final buf = StringBuffer();
-    for (int i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
-      buf.write(s[i]);
-    }
-    return buf.toString();
-  }
-
-  Future<void> _showGovernorateStatsDialog(String gov) async {
-    if (!await _ensureDbReady()) return;
     if (!await _checkAndConsumeQueryQuota(count: 1)) return;
-    setState(() => _busy = true);
+
+    setState(() {
+      _busy = true;
+      _groupedFaceResults = [];
+      _results = [];
+      _statusText = 'جاري البحث...';
+    });
+
     try {
-      final totalRes = await _db!.rawQuery(
-        'SELECT COUNT(*) AS c FROM users WHERE TRIM(governorate) LIKE ?',
-        ['%$gov%'],
-      );
-      final totalCount = (totalRes.first['c'] as int?) ?? 0;
-
-      final familiesRes = await _db!.rawQuery('''
-        SELECT TRIM(l_name) AS fam, COUNT(*) AS cnt
-        FROM users
-        WHERE TRIM(governorate) LIKE ? AND l_name IS NOT NULL AND TRIM(l_name) != ''
-        GROUP BY TRIM(l_name)
-        ORDER BY cnt DESC
-      ''', ['%$gov%']);
-
-      await _recordActivity('بحث بالاسم', 'إحصائيات المحافظة بالكامل: $gov', totalCount);
-      if (!mounted) return;
-
-      final filterCtrl = TextEditingController();
-      List<Map<String, dynamic>> filteredFamilies = List<Map<String, dynamic>>.from(familiesRes);
-
-      await showDialog(
-        context: context,
-        builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDlgState) {
-            return AlertDialog(
-              backgroundColor: const Color(0xFF1E293B),
-              title: Row(
-                children: [
-                  const Icon(Icons.analytics, color: Color(0xFF38BDF8)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text('إحصائيات محافظة: $gov', style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: double.maxFinite,
-                height: 430,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0F172A),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: const Color(0xFF22C55E), width: 1.2),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            'إجمالي عدد السكان المسجلين في $gov',
-                            style: const TextStyle(fontSize: 12, color: Colors.white70),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${_formatNumberWithCommas(totalCount)} مواطن',
-                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF22C55E)),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'عدد العائلات المسجلة: ${_formatNumberWithCommas(familiesRes.length)} عائلة',
-                            style: const TextStyle(fontSize: 11, color: Color(0xFFFBBF24)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: filterCtrl,
-                      onChanged: (val) {
-                        final q = val.trim();
-                        setDlgState(() {
-                          if (q.isEmpty) {
-                            filteredFamilies = List<Map<String, dynamic>>.from(familiesRes);
-                          } else {
-                            filteredFamilies = familiesRes
-                                .where((e) => (e['fam'] ?? '').toString().contains(q))
-                                .toList();
-                          }
-                        });
-                      },
-                      decoration: InputDecoration(
-                        hintText: 'ابحث عن اسم عائلة داخل $gov...',
-                        prefixIcon: const Icon(Icons.search, size: 18),
-                        isDense: true,
-                        filled: true,
-                        fillColor: const Color(0xFF0F172A),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'اضغط على أي عائلة لعرض أفرادها في المحافظة:',
-                      style: TextStyle(fontSize: 11, color: Colors.white60),
-                    ),
-                    const SizedBox(height: 4),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: filteredFamilies.length,
-                        itemBuilder: (_, i) {
-                          final item = filteredFamilies[i];
-                          final famName = (item['fam'] ?? '').toString();
-                          final cnt = (item['cnt'] as int?) ?? 0;
-                          return Card(
-                            color: const Color(0xFF0F172A),
-                            margin: const EdgeInsets.symmetric(vertical: 2.5),
-                            child: ListTile(
-                              dense: true,
-                              leading: CircleAvatar(
-                                radius: 13,
-                                backgroundColor: const Color(0xFF1E3A8A),
-                                child: Text('${i + 1}', style: const TextStyle(fontSize: 10, color: Colors.white)),
-                              ),
-                              title: Text(famName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                              trailing: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E293B),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '${_formatNumberWithCommas(cnt)} فرد',
-                                  style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.bold, fontSize: 12),
-                                ),
-                              ),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                _lNameCtrl.text = famName;
-                                _searchByName();
-                              },
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
-              ],
-            );
-          },
-        ),
-      );
+      final sql = 'SELECT * FROM users WHERE ${where.join(' AND ')}';
+      final rows = await _db!.rawQuery(sql, params);
+      final mutable = await _enrichRowsWithMobile(rows.map((e) => Map<String, dynamic>.from(e)).toList());
+      if (mounted) {
+        setState(() {
+          _results = mutable;
+          _statusText = 'عدد النتائج المطابقة: ${_formatNumberWithCommas(mutable.length)} نتيجة';
+        });
+      }
+      await _recordActivity('بحث نصي', logParts.join(' | '), mutable.length);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في البحث: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _searchByFace({required bool fromCamera}) async {
-    if (!isAdmin && perms['face_search'] != true) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية البحث بالصورة')));
+  Future<void> _showBulkSearchDialog() async {
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
       return;
     }
-    if (!await _ensureDbReady()) return;
-    if (_faceDir.isEmpty) {
-      await _linkFaceIndexFolder();
-      if (_faceDir.isEmpty) return;
-    }
+    final bulkCtrl = TextEditingController();
 
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: fromCamera ? ImageSource.camera : ImageSource.gallery);
-    if (picked == null) return;
-
-    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
-
-    setState(() {
-      _busy = true;
-      _statusText = 'جاري تحليل جميع الوجوه في الصورة ومطابقتها...';
-    });
-
-    try {
-      final detectedFaces = await _faceService.detectAndExtractFaces(picked.path, _faceDir);
-      if (detectedFaces.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجه واضح في الصورة!')));
-        }
-        return;
-      }
-
-      final groupedMap = await _faceService.searchSelectedFaces(
-        selectedFaces: detectedFaces,
-        faceDataDir: _faceDir,
-        topKPerFace: 10,
-      );
-
-      final List<FaceResultGroup> groups = [];
-      final List<Map<String, dynamic>> flatAll = [];
-
-      for (final fItem in detectedFaces) {
-        final matches = groupedMap[fItem.faceNum] ?? [];
-        final List<Map<String, dynamic>> groupMatches = [];
-        for (final m in matches) {
-          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.id]);
-          if (rawRows.isNotEmpty) {
-            final r = Map<String, dynamic>.from(rawRows.first);
-            r['_similarity'] = m.score * 100.0;
-            r['_face_num'] = fItem.faceNum;
-            r['_face_label'] = 'الوجه رقم ${fItem.faceNum} (${fItem.label})';
-            groupMatches.add(r);
-            flatAll.add(r);
-          }
-        }
-        final enrichedGroup = await _enrichRowsWithMobile(groupMatches);
-        groups.add(
-          FaceResultGroup(
-            faceNum: fItem.faceNum,
-            faceLabel: 'الوجه رقم ${fItem.faceNum} (${fItem.label})',
-            faceCrop: fItem.cropPng,
-            matches: enrichedGroup,
-          ),
-        );
-      }
-
-      final enrichedFlat = await _enrichRowsWithMobile(flatAll);
-      setState(() {
-        _groupedFaceResults = groups;
-        _results = enrichedFlat;
-      });
-      await _recordActivity(
-        'بحث بالصورة (وجه)',
-        'مطابقة وجه (${fromCamera ? 'كاميرا' : 'الاستوديو'}) - عدد الوجوه المكتشفة: ${groups.length}',
-        enrichedFlat.length,
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.redAccent, content: Text('خطأ: $e')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _statusText = 'متصل: ${p.basename(_dbPath)}';
-        });
-      }
-    }
-  }
-
-  Future<void> _searchByVideo() async {
-    if (!isAdmin && perms['video_search'] != true) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية البحث داخل مقاطع الفيديو')));
-      return;
-    }
-    if (!await _ensureDbReady()) return;
-    if (_faceDir.isEmpty) {
-      await _linkFaceIndexFolder();
-      if (_faceDir.isEmpty) return;
-    }
-
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.video,
-      allowMultiple: false,
-    );
-    if (res == null || res.files.single.path == null) return;
-    final videoPath = res.files.single.path!;
-
-    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
-
-    _cancelVideoScan = false;
-    setState(() {
-      _busy = true;
-      _statusText = 'جاري تجهيز تحليل الفيديو...';
-    });
-
-    try {
-      final videoFaces = await _faceService.detectAndExtractFacesFromVideo(
-        videoPath: videoPath,
-        faceDataDir: _faceDir,
-        isCancelled: () => _cancelVideoScan,
-        onProgress: (prog, timeStr, foundCount) {
-          if (mounted) {
-            setState(() => _statusText = 'فحص الفيديو ($timeStr) - تم اكتشاف $foundCount وجه...');
-          }
-        },
-      );
-
-      if (videoFaces.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(_cancelVideoScan ? 'تم إيقاف فحص الفيديو.' : 'لم يتم العثور على وجوه واضحة أو مطابقة داخل الفيديو.'),
-            ),
-          );
-        }
-        return;
-      }
-
-      if (mounted) {
-        setState(() => _statusText = 'جاري مطابقة ${videoFaces.length} وجه مع قاعدة البيانات...');
-      }
-
-      final groupedMap = await _faceService.searchSelectedFaces(
-        selectedFaces: videoFaces,
-        faceDataDir: _faceDir,
-        topKPerFace: 8,
-      );
-
-      final List<FaceResultGroup> groups = [];
-      final List<Map<String, dynamic>> flatAll = [];
-
-      for (final fItem in videoFaces) {
-        final matches = groupedMap[fItem.faceNum] ?? [];
-        final List<Map<String, dynamic>> groupMatches = [];
-        for (final m in matches) {
-          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.id]);
-          if (rawRows.isNotEmpty) {
-            final r = Map<String, dynamic>.from(rawRows.first);
-            r['_similarity'] = m.score * 100.0;
-            r['_face_num'] = fItem.faceNum;
-            r['_face_label'] = 'الشخص رقم ${fItem.faceNum} في الفيديو (${fItem.label})';
-            groupMatches.add(r);
-            flatAll.add(r);
-          }
-        }
-        final enrichedGroup = await _enrichRowsWithMobile(groupMatches);
-        groups.add(
-          FaceResultGroup(
-            faceNum: fItem.faceNum,
-            faceLabel: 'الشخص رقم ${fItem.faceNum} (${fItem.label})',
-            faceCrop: fItem.cropPng,
-            matches: enrichedGroup,
-          ),
-        );
-      }
-
-      final enrichedFlat = await _enrichRowsWithMobile(flatAll);
-      setState(() {
-        _groupedFaceResults = groups;
-        _results = enrichedFlat;
-      });
-      await _recordActivity(
-        'بحث في فيديو',
-        'فحص مقطع فيديو (${p.basename(videoPath)}) - عدد الأشخاص المكتشفين: ${groups.length}',
-        enrichedFlat.length,
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: Colors.redAccent, content: Text('خطأ في تحليل الفيديو: $e')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _cancelVideoScan = false;
-          _statusText = 'متصل: ${p.basename(_dbPath)}';
-        });
-      }
-    }
-  }
-
-  Future<void> _openBulkSearchDialog() async {
-    if (!isAdmin && perms['bulk_search'] != true) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية البحث الجماعي')));
-      return;
-    }
-    if (!await _ensureDbReady()) return;
-
-    final pasteCtrl = TextEditingController();
+    if (!mounted) return;
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1E293B),
-        title: const Text('استعلام جماعي (كشف Excel أو لصق أرقام)', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
-        content: SingleChildScrollView(
+        title: const Row(
+          children: [
+            Icon(Icons.playlist_add_check_circle, color: Color(0xFF38BDF8)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'بحث جماعي / ملف Excel (بدون حدود)',
+                style: TextStyle(color: Color(0xFF38BDF8), fontSize: 15, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ElevatedButton.icon(
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
-                  if (res == null || res.files.single.path == null) return;
-                  final bytes = await File(res.files.single.path!).readAsBytes();
-                  final excel = xl.Excel.decodeBytes(bytes);
-                  final ids = <String>[];
-                  for (final table in excel.tables.keys) {
-                    for (final row in excel.tables[table]!.rows) {
-                      for (final cell in row) {
-                        final val = (cell?.value ?? '').toString().replaceAll(RegExp(r'\D'), '');
-                        if (val.length >= 8 && val.length <= 10) {
-                          ids.add(val.length == 8 ? '0$val' : (val.length == 10 && val.startsWith('0') ? val.substring(1) : val));
-                        }
-                      }
-                    }
-                  }
-                  await _executeBulkIds(ids, sourceLabel: 'ملف Excel (${p.basename(res.files.single.path!)})');
+                  await _importAndSearchExcelIds();
                 },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF15803D),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
                 icon: const Icon(Icons.upload_file),
-                label: const Text('استيراد أرقام الهويات من ملف Excel'),
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+                label: const Text('استيراد أرقام الهوية من ملف Excel (.xlsx)', style: TextStyle(fontWeight: FontWeight.bold)),
               ),
               const SizedBox(height: 12),
+              const Text('أو الصق أرقام الهوية هنا (كل رقم في سطر أو مفصولة بمسافة):', style: TextStyle(fontSize: 12, color: Colors.white70)),
+              const SizedBox(height: 6),
               TextField(
-                controller: pasteCtrl,
+                controller: bulkCtrl,
                 maxLines: 6,
+                keyboardType: TextInputType.multiline,
                 decoration: const InputDecoration(
-                  hintText: 'أو الصق قائمة أرقام الهويات هنا (رقم في كل سطر)...',
                   border: OutlineInputBorder(),
+                  filled: true,
+                  fillColor: Color(0xFF0F172A),
                 ),
               ),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          ElevatedButton(
-            onPressed: () {
-              final raw = pasteCtrl.text;
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء', style: TextStyle(color: Colors.redAccent)),
+          ),
+          ElevatedButton.icon(
+            onPressed: () async {
+              final rawText = bulkCtrl.text;
               Navigator.pop(ctx);
-              final matches = RegExp(r'\d{8,10}').allMatches(raw).map((m) {
-                final v = m.group(0)!;
-                return v.length == 8 ? '0$v' : (v.length == 10 && v.startsWith('0') ? v.substring(1) : v);
-              }).toList();
-              _executeBulkIds(matches, sourceLabel: 'لصق قائمة نصية');
+              final ids = _extractIdsFromText(rawText);
+              await _executeBulkIdsQuery(ids, sourceLabel: 'بحث جماعي نصي');
             },
-            child: const Text('بحث عن القائمة'),
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+            icon: const Icon(Icons.search),
+            label: const Text('بحث عن الأرقام'),
           ),
         ],
       ),
     );
   }
-  Future<void> _executeBulkIds(List<String> ids, {String sourceLabel = 'كشف جماعي'}) async {
-    final uniqueIds = ids.toSet().toList();
-    if (uniqueIds.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم العثور على أرقام هويات صالحة')));
+
+
+  List<dynamic> _extractIdsFromText(String raw) {
+    final matches = RegExp(r'\d{5,15}').allMatches(raw);
+    final Set<dynamic> uniqueIds = {};
+    for (final m in matches) {
+      final token = m.group(0)!;
+      uniqueIds.add(int.tryParse(token) ?? token);
+    }
+    return uniqueIds.toList();
+  }
+
+  Future<void> _importAndSearchExcelIds() async {
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx'],
+      );
+      if (res == null || res.files.single.path == null) return;
+
+      setState(() {
+        _busy = true;
+        _statusText = 'جاري قراءة أرقام الهوية من ملف Excel...';
+      });
+
+      final fileBytes = await File(res.files.single.path!).readAsBytes();
+      final excel = xl.Excel.decodeBytes(fileBytes);
+      final Set<dynamic> extractedIds = {};
+
+      for (final table in excel.tables.keys) {
+        final sheet = excel.tables[table];
+        if (sheet == null) continue;
+        for (final row in sheet.rows) {
+          for (final cell in row) {
+            final val = cell?.value?.toString().trim() ?? '';
+            if (val.isEmpty) continue;
+            for (final m in RegExp(r'\d{5,15}').allMatches(val)) {
+              final token = m.group(0)!;
+              extractedIds.add(int.tryParse(token) ?? token);
+            }
+          }
+        }
+      }
+
+      if (mounted) setState(() => _busy = false);
+      await _executeBulkIdsQuery(
+        extractedIds.toList(),
+        sourceLabel: 'بحث ملف Excel (${p.basename(res.files.single.path!)})',
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في قراءة ملف Excel: $e')));
+      }
+    }
+  }
+
+  Future<void> _executeBulkIdsQuery(List<dynamic> ids, {required String sourceLabel}) async {
+    if (ids.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('لم يتم العثور على أي أرقام هوية صالحة للبحث.')),
+        );
+      }
       return;
     }
-    if (!await _checkAndConsumeQueryQuota(count: uniqueIds.length)) return;
 
-    setState(() => _busy = true);
+    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
+
+    setState(() {
+      _busy = true;
+      _groupedFaceResults = [];
+      _results = [];
+      _statusText = 'جاري البحث عن ${ids.length} رقم هوية بدون حدود...';
+    });
+
     try {
-      final allRows = <Map<String, dynamic>>[];
-      const chunkSize = 900;
-      for (int i = 0; i < uniqueIds.length; i += chunkSize) {
-        final chunk = uniqueIds.sublist(i, (i + chunkSize).clamp(0, uniqueIds.length));
+      final List<Map<String, dynamic>> allFound = [];
+      const int chunkSize = 900;
+
+      for (int i = 0; i < ids.length; i += chunkSize) {
+        final end = (i + chunkSize < ids.length) ? i + chunkSize : ids.length;
+        final chunk = ids.sublist(i, end);
         final placeholders = List.filled(chunk.length, '?').join(',');
-        final rawRows = await _db!.rawQuery(
-          RegistryQueries.buildUsersSelectSql('u.id IN ($placeholders)'),
-          chunk,
+
+        final List<String> whereParts = ['id IN ($placeholders)'];
+        final List<dynamic> queryParams = [...chunk];
+
+        if (_govVal != 'الكل') {
+          whereParts.add('TRIM(governorate) = ?');
+          queryParams.add(_govVal);
+        }
+
+        final rows = await _db!.rawQuery(
+          'SELECT * FROM users WHERE ${whereParts.join(' AND ')}',
+          queryParams,
         );
-        allRows.addAll(rawRows.map((e) => Map<String, dynamic>.from(e)));
+        for (final r in rows) {
+          allFound.add(Map<String, dynamic>.from(r));
+        }
+
+        if (mounted && ids.length > 5000) {
+          setState(() {
+            _statusText = 'تم فحص $end من ${ids.length} | النتائج المطابقة: ${allFound.length}';
+          });
+        }
       }
-      final enriched = await _enrichRowsWithMobile(allRows);
-      setState(() {
-        _groupedFaceResults = [];
-        _results = enriched;
-      });
-      await _recordActivity('بحث جماعي', '$sourceLabel - عدد المطلوب: ${uniqueIds.length}', enriched.length);
+
+      final enrichedFound = await _enrichRowsWithMobile(allFound);
+      if (mounted) {
+        setState(() {
+          _results = enrichedFound;
+          _statusText = 'اكتمل البحث الجماعي: تم العثور على ${enrichedFound.length} نتيجة من أصل ${ids.length} رقم.';
+        });
+      }
+      await _recordActivity(sourceLabel, 'بحث عن ${ids.length} رقم هوية', enrichedFound.length);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ أثناء البحث الجماعي: $e')));
+      }
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+  Future<List<DetectedFaceItem>?> _showFaceSelectionDialog(
+    List<DetectedFaceItem> detectedFaces, {
+    required String titleText,
+    String? subtitleText,
+  }) async {
+    final Set<int> selectedIndices = Set<int>.from(List<int>.generate(detectedFaces.length, (i) => i));
+
+    return await showDialog<List<DetectedFaceItem>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final allSelected = selectedIndices.length == detectedFaces.length;
+          return AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: Row(
+              children: [
+                const Icon(Icons.face_retouching_natural, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(titleText, style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 15, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (subtitleText != null && subtitleText.isNotEmpty) ...[
+                    Text(subtitleText, style: const TextStyle(fontSize: 11, color: Colors.amber)),
+                    const SizedBox(height: 8),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            setDlgState(() {
+                              if (allSelected) {
+                                selectedIndices.clear();
+                              } else {
+                                selectedIndices.addAll(List<int>.generate(detectedFaces.length, (i) => i));
+                              }
+                            });
+                          },
+                          icon: Icon(allSelected ? Icons.deselect : Icons.select_all, size: 16),
+                          label: Text(allSelected ? 'إلغاء تحديد الكل' : 'اختيار الجميع (${detectedFaces.length})', style: const TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(color: const Color(0xFF0F172A), borderRadius: BorderRadius.circular(8)),
+                        child: Text(
+                          'المحدد: ${selectedIndices.length} / ${detectedFaces.length}',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF22C55E), fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 340),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      itemCount: detectedFaces.length,
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                        childAspectRatio: 0.78,
+                      ),
+                      itemBuilder: (_, idx) {
+                        final item = detectedFaces[idx];
+                        final isSel = selectedIndices.contains(idx);
+                        return GestureDetector(
+                          onTap: () {
+                            setDlgState(() {
+                              if (isSel) {
+                                selectedIndices.remove(idx);
+                              } else {
+                                selectedIndices.add(idx);
+                              }
+                            });
+                          },
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0F172A),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isSel ? const Color(0xFF22C55E) : Colors.white24,
+                                width: isSel ? 2.5 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                                        child: Image.memory(item.cropPng, fit: BoxFit.cover),
+                                      ),
+                                      Positioned(
+                                        top: 4,
+                                        right: 4,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(6)),
+                                          child: Text('#${item.faceNum}', style: const TextStyle(fontSize: 11, color: Colors.amber, fontWeight: FontWeight.bold)),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 4,
+                                        left: 4,
+                                        child: Icon(
+                                          isSel ? Icons.check_circle : Icons.radio_button_unchecked,
+                                          color: isSel ? const Color(0xFF22C55E) : Colors.white70,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                                  child: Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: isSel ? Colors.white : Colors.white60),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, null),
+                child: const Text('إلغاء', style: TextStyle(color: Colors.redAccent)),
+              ),
+              ElevatedButton.icon(
+                onPressed: selectedIndices.isEmpty
+                    ? null
+                    : () {
+                        final sortedIdx = selectedIndices.toList()..sort();
+                        final chosen = sortedIdx.map((i) => detectedFaces[i]).toList();
+                        Navigator.pop(ctx, chosen);
+                      },
+                icon: const Icon(Icons.search),
+                label: Text('بحث عن المحدد (${selectedIndices.length})'),
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+  Future<void> _searchByFace() async {
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      return;
+    }
+
+    if (_faceDir.isEmpty) {
+      final autoDir = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
+      if (autoDir != null) {
+        _faceDir = autoDir;
+        widget.cfg.data['face_index_dir'] = autoDir;
+        await widget.cfg.save();
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('مجلد face_index_data غير مربوط! ضعه في Download أو اضغط "ربط فهرس الوجوه".')),
+          );
+        }
+        return;
+      }
+    }
+
+    if (!mounted) return;
+    final source = await showDialog<ImageSource>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('البحث بالصورة (التعرف على الوجه)', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
+        content: const Text('اختر مصدر الصورة (يدعم الصور الفردية والجماعية متعددة الوجوه):'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.pop(ctx, ImageSource.camera),
+            icon: const Icon(Icons.camera_alt, color: Color(0xFF22C55E)),
+            label: const Text('التقاط بالكاميرا'),
+          ),
+          TextButton.icon(
+            onPressed: () => Navigator.pop(ctx, ImageSource.gallery),
+            icon: const Icon(Icons.photo_library, color: Color(0xFF38BDF8)),
+            label: const Text('اختيار من المعرض'),
+          ),
+        ],
+      ),
+    );
+    if (source == null) return;
+
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(source: source, imageQuality: 95);
+    if (picked == null) return;
+
+    setState(() {
+      _busy = true;
+      _statusText = 'جاري اكتشاف جميع الوجوه في الصورة...';
+    });
+
+    List<DetectedFaceItem> detectedFaces = [];
+    try {
+      detectedFaces = await _faceService.detectAndExtractFaces(picked.path, _faceDir);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _statusText = 'فشل تحليل الصورة';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+      }
+      return;
+    }
+
+    if (mounted) setState(() => _busy = false);
+
+    if (detectedFaces.isEmpty) {
+      if (mounted) {
+        setState(() => _statusText = 'لم يتم اكتشاف أي وجه في الصورة.');
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجه في الصورة!')));
+      }
+      return;
+    }
+
+    final chosenFaces = await _showFaceSelectionDialog(
+      detectedFaces,
+      titleText: 'تم اكتشاف ${detectedFaces.length} وجه في الصورة',
+      subtitleText: 'حدد الوجوه التي ترغب في البحث عنها ثم اضغط "بحث عن المحدد":',
+    );
+    if (chosenFaces == null || chosenFaces.isEmpty) return;
+
+    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
+
+    setState(() {
+      _busy = true;
+      _groupedFaceResults = [];
+      _results = [];
+      _statusText = 'جاري مطابقة ${chosenFaces.length} وجه مع قاعدة البيانات...';
+    });
+
+    try {
+      final groupedMatches = await _faceService.searchSelectedFaces(
+        selectedFaces: chosenFaces,
+        faceDataDir: _faceDir,
+        topKPerFace: 10,
+      );
+
+      final List<FaceResultGroup> builtGroups = [];
+      final List<Map<String, dynamic>> flatAll = [];
+
+      for (final faceItem in chosenFaces) {
+        final matches = groupedMatches[faceItem.faceNum] ?? [];
+        final List<Map<String, dynamic>> groupRows = [];
+        for (final m in matches) {
+          final rawId = m.id;
+          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [int.tryParse(rawId) ?? rawId]);
+          if (rows.isNotEmpty) {
+            final copy = Map<String, dynamic>.from(rows.first);
+            copy['_sim'] = (m.score * 100).toStringAsFixed(1);
+            copy['_face_num'] = faceItem.faceNum;
+            copy['_face_label'] = faceItem.label;
+            groupRows.add(copy);
+            flatAll.add(copy);
+          }
+        }
+        final enrichedGroup = await _enrichRowsWithMobile(groupRows);
+        builtGroups.add(FaceResultGroup(
+          faceNum: faceItem.faceNum,
+          faceLabel: faceItem.label,
+          faceCrop: faceItem.cropPng,
+          matches: enrichedGroup,
+        ));
+      }
+
+      final enrichedFlat = await _enrichRowsWithMobile(flatAll);
+      if (mounted) {
+        setState(() {
+          _groupedFaceResults = builtGroups;
+          _results = enrichedFlat;
+          _statusText = 'تم البحث عن ${chosenFaces.length} وجه: إجمالي ${enrichedFlat.length} نتيجة مطابقة.';
+        });
+      }
+      await _recordActivity('بحث بالصورة (وجه)', 'فحص ${chosenFaces.length} وجه من أصل ${detectedFaces.length}', enrichedFlat.length);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _statusText = 'فشل البحث بالصورة');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _searchByVideo() async {
+    if (!await _ensureDbReady()) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      return;
+    }
+
+    if (_faceDir.isEmpty) {
+      final autoDir = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
+      if (autoDir != null) {
+        _faceDir = autoDir;
+        widget.cfg.data['face_index_dir'] = autoDir;
+        await widget.cfg.save();
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('مجلد face_index_data غير مربوط! ضعه في Download أو اضغط "ربط فهرس الوجوه".')),
+          );
+        }
+        return;
+      }
+    }
+
+    final res = await FilePicker.platform.pickFiles(type: FileType.video);
+    if (res == null || res.files.single.path == null) return;
+    final videoPath = res.files.single.path!;
+
+    _cancelVideoScan = false;
+    setState(() {
+      _busy = true;
+      _statusText = 'جاري استخراج الوجوه من الفيديو (0%)...';
+    });
+
+    List<DetectedFaceItem> videoFaces = [];
+    try {
+      videoFaces = await _faceService.detectAndExtractFacesFromVideo(
+        videoPath: videoPath,
+        faceDataDir: _faceDir,
+        isCancelled: () => _cancelVideoScan,
+        onProgress: (progress, timeStr, foundCount) {
+          if (mounted) {
+            final pct = (progress * 100).toStringAsFixed(0);
+            setState(() {
+              _statusText = 'تحليل الفيديو: $pct% ($timeStr) | وجوه مميزة: $foundCount';
+            });
+          }
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _statusText = 'خطأ أثناء تحليل الفيديو';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في تحليل الفيديو: $e')));
+      }
+      return;
+    }
+
+    if (mounted) setState(() => _busy = false);
+
+    if (_cancelVideoScan) {
+      if (mounted) setState(() => _statusText = 'تم إيقاف فحص الفيديو.');
+      return;
+    }
+
+    if (videoFaces.isEmpty) {
+      if (mounted) {
+        setState(() => _statusText = 'لم يتم اكتشاف وجوه واضحة في الفيديو.');
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجوه واضحة في الفيديو!')));
+      }
+      return;
+    }
+
+    final chosenFaces = await _showFaceSelectionDialog(
+      videoFaces,
+      titleText: 'تم استخراج ${videoFaces.length} وجه مميز من الفيديو',
+      subtitleText: 'حدد الأشخاص الذين ترغب في الاستعلام عنهم (تم دمج الإطارات المتكررة تلقائياً):',
+    );
+    if (chosenFaces == null || chosenFaces.isEmpty) return;
+
+    if (!await _checkAndConsumeQueryQuota(count: 1)) return;
+
+    setState(() {
+      _busy = true;
+      _groupedFaceResults = [];
+      _results = [];
+      _statusText = 'جاري مطابقة ${chosenFaces.length} شخص من الفيديو مع قاعدة البيانات...';
+    });
+
+    try {
+      final groupedMatches = await _faceService.searchSelectedFaces(
+        selectedFaces: chosenFaces,
+        faceDataDir: _faceDir,
+        topKPerFace: 10,
+      );
+
+      final List<FaceResultGroup> builtGroups = [];
+      final List<Map<String, dynamic>> flatAll = [];
+
+      for (final faceItem in chosenFaces) {
+        final matches = groupedMatches[faceItem.faceNum] ?? [];
+        final List<Map<String, dynamic>> groupRows = [];
+        for (final m in matches) {
+          final rawId = m.id;
+          final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [int.tryParse(rawId) ?? rawId]);
+          if (rows.isNotEmpty) {
+            final copy = Map<String, dynamic>.from(rows.first);
+            copy['_sim'] = (m.score * 100).toStringAsFixed(1);
+            copy['_face_num'] = faceItem.faceNum;
+            copy['_face_label'] = faceItem.label;
+            groupRows.add(copy);
+            flatAll.add(copy);
+          }
+        }
+        final enrichedGroup = await _enrichRowsWithMobile(groupRows);
+        builtGroups.add(FaceResultGroup(
+          faceNum: faceItem.faceNum,
+          faceLabel: faceItem.label,
+          faceCrop: faceItem.cropPng,
+          matches: enrichedGroup,
+        ));
+      }
+
+      final enrichedFlat = await _enrichRowsWithMobile(flatAll);
+      if (mounted) {
+        setState(() {
+          _groupedFaceResults = builtGroups;
+          _results = enrichedFlat;
+          _statusText = 'نتائج الفيديو (${chosenFaces.length} شخص): إجمالي ${enrichedFlat.length} مطابقة.';
+        });
+      }
+      await _recordActivity(
+        'بحث في فيديو',
+        'فيديو: ${p.basename(videoPath)} | فحص ${chosenFaces.length} من ${videoFaces.length} وجه',
+        enrichedFlat.length,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _statusText = 'فشل المطابقة من الفيديو');
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -1807,6 +2200,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return '';
     }
   }
+
   Future<void> _showPersonDetails(Map<String, dynamic> row) async {
     final uid = row['id'];
     final fullName = '${row['f_name'] ?? ''} ${row['sec_name'] ?? ''} ${row['third_name'] ?? ''} ${row['l_name'] ?? ''}'.trim();
@@ -1915,7 +2309,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         onTap: () async {
                           Navigator.pop(ctx);
-                          final rawTarget = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [f['id']]);
+                          final rawTarget = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [f['id']]);
                           if (rawTarget.isNotEmpty) {
                             final enrichedTarget = await _enrichRowsWithMobile([Map<String, dynamic>.from(rawTarget.first)]);
                             _showPersonDetails(enrichedTarget.first);
@@ -1981,7 +2375,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildPersonTile(Map<String, dynamic> r, {int? indexNumber}) {
     final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
-    final sim = r['_similarity'];
+    final sim = r['_sim'];
     final faceNum = r['_face_num'];
     final mobText = canViewMobile ? (r['_mobile'] ?? '').toString().trim() : '';
     final addrText = canViewMobile ? (r['_address_det'] ?? '').toString().trim() : '';
@@ -2022,7 +2416,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xFF16A34A), borderRadius: BorderRadius.circular(6)),
-                child: Text('تطابق ${sim.toStringAsFixed(1)}%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+                child: Text('تطابق $sim%', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
               ),
           ],
         ),
@@ -2030,7 +2424,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           'هوية: ${r['id']} | المحافظة: ${r['governorate'] ?? '-'}'
           '${mobText.isNotEmpty ? '\nجوال: $mobText' : ''}'
           '${addrText.isNotEmpty ? ' | $addrText' : ''}'
-          '${!isMobileOnly ? '\nالأفراد: ${r['fam_cnt']}${(isAdmin || perms['view_details'] == true) ? ' | الميلاد: ${r['birth_date'] ?? '-'}' : ''}' : ''}',
+          '${!isMobileOnly && (isAdmin || perms['view_details'] == true) ? '\nالميلاد: ${r['birth_date'] ?? '-'} | الأم: ${r['CI_MOTHER_ARB'] ?? '-'}' : ''}',
           style: const TextStyle(fontSize: 11.5, color: Colors.white70),
         ),
         trailing: Row(
@@ -2133,6 +2527,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final used = (widget.userObj['queries_used'] as int?) ?? 0;
     final limit = isAdmin ? 0 : ((widget.userObj['query_limit'] as int?) ?? 0);
     final quotaText = isAdmin ? 'غير محدود' : (limit > 0 ? '$used / $limit (يتجدد 12:00 ص)' : '$used / غير محدود');
+    final verTag = _appVersionLabel.isNotEmpty ? ' | الإصدار: $_appVersionLabel' : '';
 
     return PopScope(
       canPop: false,
@@ -2142,7 +2537,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: const Color(0xFF1E293B),
-          title: const Text('استعلام سجل مدني', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+          title: Text(
+            _appVersionLabel.isNotEmpty ? 'استعلام سجل مدني (v$_appVersionLabel)' : 'استعلام سجل مدني',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+          ),
           actions: [
             if (isAdmin || perms['view_logs'] == true)
               IconButton(
@@ -2195,7 +2593,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     Row(
                       children: [
                         Expanded(
-                          child: Text('المستخدم: $displayName | الحصة: $quotaText', style: const TextStyle(fontSize: 11.5, color: Color(0xFF22C55E), fontWeight: FontWeight.bold)),
+                          child: Text(
+                            'المستخدم: $displayName | الحصة: $quotaText$verTag',
+                            style: const TextStyle(fontSize: 11.5, color: Color(0xFF22C55E), fontWeight: FontWeight.bold),
+                          ),
                         ),
                         if (_busy) const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
                       ],
@@ -2211,28 +2612,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             _miniBtn('اختيار القاعدة', Icons.folder_open, const Color(0xFF2563EB), _pickDatabaseFile),
                             _miniBtn('ربط فهرس الوجوه', Icons.face_retouching_natural, const Color(0xFF7C3AED), _linkFaceIndexFolder),
                             _miniBtn('استيراد كشف جوالات', Icons.contact_phone, const Color(0xFF0D9488), _importMobileDirectoryFile),
-                            _miniBtn('تسريع القاعدة', Icons.bolt, const Color(0xFF16A34A), _optimizeDbIndexes),
-                            _miniBtn(_dbEncryptedMode ? 'فك التشفير' : 'تشفير القاعدة', Icons.lock, const Color(0xFFD97706), _toggleEncryption),
+                            _miniBtn('تسريع القاعدة', Icons.bolt, const Color(0xFF16A34A), _optimizeDatabase),
+                            _miniBtn(_dbEncryptedMode ? 'فك التشفير' : 'تشفير القاعدة', Icons.lock, const Color(0xFFD97706), _toggleDatabaseEncryption),
                           ],
                           if (isAdmin || perms['bulk_search'] == true)
-                            _miniBtn('بحث جماعي', Icons.playlist_add_check, const Color(0xFF0284C7), _openBulkSearchDialog),
+                            _miniBtn('بحث جماعي', Icons.playlist_add_check, const Color(0xFF0284C7), _showBulkSearchDialog),
                           if (isAdmin || perms['export_data'] == true)
                             _miniBtn('تصدير Excel', Icons.table_view, const Color(0xFF15803D), _exportToExcel),
-                          _miniBtn('مسح الحقول', Icons.cleaning_services, const Color(0xFF475569), () {
-                            _idCtrl.clear();
-                            _mobileCtrl.clear();
-                            _fNameCtrl.clear();
-                            _sNameCtrl.clear();
-                            _tNameCtrl.clear();
-                            _lNameCtrl.clear();
-                            _motherCtrl.clear();
-                            _birthCtrl.clear();
-                            setState(() {
-                              _govVal = 'الكل';
-                              _groupedFaceResults = [];
-                              _results = [];
-                            });
-                          }),
+                          _miniBtn('مسح الحقول', Icons.cleaning_services, const Color(0xFF475569), _clearSearchFields),
                         ],
                       ),
                     ),
@@ -2251,13 +2638,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           child: TextField(
                             controller: _idCtrl,
                             keyboardType: TextInputType.number,
-                            onSubmitted: (_) => _searchById(),
+                            onSubmitted: (_) => _executeSearch(),
                             decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true, border: OutlineInputBorder()),
                           ),
                         ),
                         const SizedBox(width: 6),
                         ElevatedButton(
-                          onPressed: _searchById,
+                          onPressed: _executeSearch,
                           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
                           child: const Text('بحث'),
                         ),
@@ -2314,38 +2701,50 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         const SizedBox(width: 6),
                         ElevatedButton.icon(
-                          onPressed: _searchByName,
+                          onPressed: _executeSearch,
                           icon: const Icon(Icons.search, size: 18),
                           label: const Text('بحث بالاسم'),
                           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
                         ),
-                        if (isAdmin || perms['face_search'] == true) ...[
-                          const SizedBox(width: 4),
-                          IconButton.filled(
-                            tooltip: 'بحث بصورة من الاستوديو',
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF7C3AED)),
-                            onPressed: () => _searchByFace(fromCamera: false),
-                            icon: const Icon(Icons.photo_library, color: Colors.white, size: 20),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton.filled(
-                            tooltip: 'تصوير بالكاميرا والبحث',
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF9333EA)),
-                            onPressed: () => _searchByFace(fromCamera: true),
-                            icon: const Icon(Icons.camera_alt, color: Colors.white, size: 20),
-                          ),
-                        ],
-                        if (isAdmin || perms['video_search'] == true) ...[
-                          const SizedBox(width: 4),
-                          IconButton.filled(
-                            tooltip: 'بحث داخل مقطع فيديو',
-                            style: IconButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
-                            onPressed: _searchByVideo,
-                            icon: const Icon(Icons.video_library, color: Colors.white, size: 20),
-                          ),
-                        ],
                       ],
                     ),
+                    if (isAdmin || perms['face_search'] == true || perms['video_search'] == true) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          if (isAdmin || perms['face_search'] == true) ...[
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: _searchByFace,
+                                icon: const Icon(Icons.face_retouching_natural, size: 18),
+                                label: const Text('بحث بالوجه / الكاميرا', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF7C3AED),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                ),
+                              ),
+                            ),
+                          ],
+                          if ((isAdmin || perms['face_search'] == true) && (isAdmin || perms['video_search'] == true))
+                            const SizedBox(width: 8),
+                          if (isAdmin || perms['video_search'] == true) ...[
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: _searchByVideo,
+                                icon: const Icon(Icons.video_library, size: 18),
+                                label: const Text('بحث بالفيديو', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0284C7),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
                     if (_busy && _statusText.contains('الفيديو')) ...[
                       const SizedBox(height: 6),
                       Row(
@@ -2376,7 +2775,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 alignment: Alignment.centerRight,
                 child: Text(
                   _groupedFaceResults.isNotEmpty
-                      ? 'النتائج: تم اكتشاف ${_groupedFaceResults.length} شخص/وجه (${_results.length} تطابق)'
+                      ? 'النتائج: تم اختيار ${_groupedFaceResults.length} شخص/وجه (${_results.length} تطابق)'
                       : 'النتائج المعروضة: ${_results.length}',
                   style: const TextStyle(fontSize: 12, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold),
                 ),
@@ -2393,7 +2792,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _smallField(TextEditingController c, String label) {
     return TextField(
       controller: c,
-      onSubmitted: (_) => _searchByName(),
+      onSubmitted: (_) => _executeSearch(),
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(labelText: label, isDense: true, border: const OutlineInputBorder()),
     );
