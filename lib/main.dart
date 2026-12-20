@@ -2745,7 +2745,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               controller: _mobileCtrl,
                               keyboardType: TextInputType.phone,
                               onSubmitted: (_) => _searchByMobile(),
-                          decoration: const InputDecoration(labelText: 'رقم الجوال', isDense: true, border: OutlineInputBorder()),
+                          decoration: const InputDecoration(labelText: "رقم الجوال", isDense: true, border: OutlineInputBorder()),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -2754,7 +2754,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         child: ElevatedButton.icon(
                           onPressed: _searchByMobile,
                           icon: const Icon(Icons.phone_android, size: 16),
-                          label: const Text('بالجوال', style: TextStyle(fontWeight: FontWeight.bold)),
+                          label: const Text("بالجوال", style: TextStyle(fontWeight: FontWeight.bold)),
                           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
                         ),
                       ),
