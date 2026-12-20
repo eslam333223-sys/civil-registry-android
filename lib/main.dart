@@ -1379,34 +1379,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final bytes = await File(picked.path).readAsBytes();
-      final multiFaces = await _faceService.searchAllFacesInImage(
-        imageBytes: bytes,
-        faceDataDir: _faceDir,
-        topKPerFace: 10,
-      );
-
-      if (multiFaces.isEmpty) {
+      final detectedFaces = await _faceService.detectAndExtractFaces(picked.path, _faceDir);
+      if (detectedFaces.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجه واضح في الصورة!')));
         }
         return;
       }
 
+      final groupedMap = await _faceService.searchSelectedFaces(
+        selectedFaces: detectedFaces,
+        faceDataDir: _faceDir,
+        topKPerFace: 10,
+      );
+
       final List<FaceResultGroup> groups = [];
       final List<Map<String, dynamic>> flatAll = [];
-      int faceCounter = 0;
 
-      for (final fGroup in multiFaces) {
-        faceCounter++;
+      for (final fItem in detectedFaces) {
+        final matches = groupedMap[fItem.faceNum] ?? [];
         final List<Map<String, dynamic>> groupMatches = [];
-        for (final m in fGroup.matches) {
-          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.uid]);
+        for (final m in matches) {
+          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.id]);
           if (rawRows.isNotEmpty) {
             final r = Map<String, dynamic>.from(rawRows.first);
-            r['_similarity'] = m.similarity;
-            r['_face_num'] = faceCounter;
-            r['_face_label'] = 'الوجه رقم $faceCounter (${fGroup.boxLabel})';
+            r['_similarity'] = m.score * 100.0;
+            r['_face_num'] = fItem.faceNum;
+            r['_face_label'] = 'الوجه رقم ${fItem.faceNum} (${fItem.label})';
             groupMatches.add(r);
             flatAll.add(r);
           }
@@ -1414,9 +1413,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final enrichedGroup = await _enrichRowsWithMobile(groupMatches);
         groups.add(
           FaceResultGroup(
-            faceNum: faceCounter,
-            faceLabel: 'الوجه رقم $faceCounter (${fGroup.boxLabel})',
-            faceCrop: fGroup.faceCropBytes,
+            faceNum: fItem.faceNum,
+            faceLabel: 'الوجه رقم ${fItem.faceNum} (${fItem.label})',
+            faceCrop: fItem.cropPng,
             matches: enrichedGroup,
           ),
         );
@@ -1428,7 +1427,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _results = enrichedFlat;
       });
       await _recordActivity(
-        'بحث بالصورة',
+        'بحث بالصورة (وجه)',
         'مطابقة وجه (${fromCamera ? 'كاميرا' : 'الاستوديو'}) - عدد الوجوه المكتشفة: ${groups.length}',
         enrichedFlat.length,
       );
@@ -1473,19 +1472,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final videoClusters = await _faceService.searchFacesInVideo(
+      final videoFaces = await _faceService.detectAndExtractFacesFromVideo(
         videoPath: videoPath,
         faceDataDir: _faceDir,
-        topKPerPerson: 8,
-        onProgress: (msg) {
+        isCancelled: () => _cancelVideoScan,
+        onProgress: (prog, timeStr, foundCount) {
           if (mounted) {
-            setState(() => _statusText = msg);
+            setState(() => _statusText = 'فحص الفيديو ($timeStr) - تم اكتشاف $foundCount وجه...');
           }
         },
-        isCancelled: () => _cancelVideoScan,
       );
 
-      if (videoClusters.isEmpty) {
+      if (videoFaces.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -1496,20 +1494,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
 
+      if (mounted) {
+        setState(() => _statusText = 'جاري مطابقة ${videoFaces.length} وجه مع قاعدة البيانات...');
+      }
+
+      final groupedMap = await _faceService.searchSelectedFaces(
+        selectedFaces: videoFaces,
+        faceDataDir: _faceDir,
+        topKPerFace: 8,
+      );
+
       final List<FaceResultGroup> groups = [];
       final List<Map<String, dynamic>> flatAll = [];
-      int personIdx = 0;
 
-      for (final cluster in videoClusters) {
-        personIdx++;
+      for (final fItem in videoFaces) {
+        final matches = groupedMap[fItem.faceNum] ?? [];
         final List<Map<String, dynamic>> groupMatches = [];
-        for (final m in cluster.matches) {
-          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.uid]);
+        for (final m in matches) {
+          final rawRows = await _db!.rawQuery(RegistryQueries.buildUsersSelectSql('u.id = ?'), [m.id]);
           if (rawRows.isNotEmpty) {
             final r = Map<String, dynamic>.from(rawRows.first);
-            r['_similarity'] = m.similarity;
-            r['_face_num'] = personIdx;
-            r['_face_label'] = 'الشخص رقم $personIdx في الفيديو (${cluster.timeLabel})';
+            r['_similarity'] = m.score * 100.0;
+            r['_face_num'] = fItem.faceNum;
+            r['_face_label'] = 'الشخص رقم ${fItem.faceNum} في الفيديو (${fItem.label})';
             groupMatches.add(r);
             flatAll.add(r);
           }
@@ -1517,9 +1524,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final enrichedGroup = await _enrichRowsWithMobile(groupMatches);
         groups.add(
           FaceResultGroup(
-            faceNum: personIdx,
-            faceLabel: 'الشخص رقم $personIdx (${cluster.timeLabel})',
-            faceCrop: cluster.faceCropBytes,
+            faceNum: fItem.faceNum,
+            faceLabel: 'الشخص رقم ${fItem.faceNum} (${fItem.label})',
+            faceCrop: fItem.cropPng,
             matches: enrichedGroup,
           ),
         );
@@ -1531,7 +1538,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _results = enrichedFlat;
       });
       await _recordActivity(
-        'بحث بالفيديو',
+        'بحث في فيديو',
         'فحص مقطع فيديو (${p.basename(videoPath)}) - عدد الأشخاص المكتشفين: ${groups.length}',
         enrichedFlat.length,
       );
@@ -2156,7 +2163,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               IconButton(
                 tooltip: 'إدارة الصلاحيات',
                 icon: const Icon(Icons.admin_panel_settings, color: Color(0xFF22C55E)),
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg))),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsPage(cfg: widget.cfg, onLog: _recordActivity))),
               ),
             IconButton(
               tooltip: 'تبديل المستخدم',
