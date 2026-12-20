@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:excel/excel.dart' as xl;
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
@@ -175,6 +176,213 @@ class SecurityManager {
     }
   }
 }
+class MobileDirectoryManager {
+  static String normalizeId(dynamic rawId) {
+    String s = (rawId ?? '').toString().replaceAll(RegExp(r'\D'), '');
+    if (s.length == 10 && s.startsWith('0')) {
+      s = s.substring(1);
+    }
+    if (s.isNotEmpty && s.length < 9) {
+      s = s.padLeft(9, '0');
+    }
+    return s;
+  }
+
+  static String normalizePhone(dynamic rawPhone) {
+    String s = (rawPhone ?? '').toString().replaceAll(RegExp(r'\D'), '');
+    if (s.startsWith('00970') || s.startsWith('00972')) {
+      s = '0${s.substring(5)}';
+    } else if (s.startsWith('970') || s.startsWith('972')) {
+      s = '0${s.substring(3)}';
+    } else if (s.length == 9 && s.startsWith('5')) {
+      s = '0$s';
+    }
+    return s;
+  }
+
+  static Future<void> initTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS mobile_directory (
+        row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_num TEXT NOT NULL,
+        full_name TEXT,
+        mobile TEXT,
+        governorate TEXT,
+        city TEXT,
+        neighborhood TEXT,
+        UNIQUE(id_num, mobile, city, neighborhood)
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_id ON mobile_directory(id_num);');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_phone ON mobile_directory(mobile);');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_name ON mobile_directory(full_name);');
+  }
+
+  static List<String> _parseCsvLine(String line) {
+    final List<String> result = [];
+    final StringBuffer current = StringBuffer();
+    bool inQuotes = false;
+
+    for (int i = 0; i < line.length; i++) {
+      final char = line[i];
+      if (char == '"') {
+        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+          current.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (char == ',' && !inQuotes) {
+        result.add(current.toString());
+        current.clear();
+      } else {
+        current.write(char);
+      }
+    }
+    result.add(current.toString());
+    return result;
+  }
+
+  static String _cleanCell(dynamic val) {
+    final s = (val ?? '').toString().trim();
+    final low = s.toLowerCase();
+    return (low == 'nan' || low == 'none' || low == 'null') ? '' : s;
+  }
+
+  static Future<int> importFile(Database db, String filePath, {void Function(int count)? onProgress}) async {
+    await initTable(db);
+    final List<List<String>> records = [];
+    final lowerPath = filePath.toLowerCase();
+
+    if (lowerPath.endsWith('.csv')) {
+      final bytes = await File(filePath).readAsBytes();
+      String content;
+      try {
+        content = utf8.decode(bytes);
+      } catch (_) {
+        content = latin1.decode(bytes);
+      }
+      if (content.startsWith('\uFEFF')) {
+        content = content.substring(1);
+      }
+      final lines = const LineSplitter().convert(content);
+      for (int i = 1; i < lines.length; i++) {
+        final line = lines[i].trim();
+        if (line.isEmpty) continue;
+        final row = _parseCsvLine(line);
+        if (row.length >= 3) {
+          final idV = normalizeId(row[0]);
+          final nameV = _cleanCell(row[1]);
+          final mobV = normalizePhone(row[2]);
+          final govV = row.length > 3 ? _cleanCell(row[3]) : '';
+          final cityV = row.length > 4 ? _cleanCell(row[4]) : '';
+          final neighV = row.length > 5 ? _cleanCell(row[5]) : '';
+          if (idV.isNotEmpty || mobV.isNotEmpty) {
+            records.add([idV, nameV, mobV, govV, cityV, neighV]);
+          }
+        }
+      }
+    } else {
+      final bytes = await File(filePath).readAsBytes();
+      final excel = xl.Excel.decodeBytes(bytes);
+      for (final table in excel.tables.keys) {
+        final sheet = excel.tables[table];
+        if (sheet == null) continue;
+        for (int i = 1; i < sheet.rows.length; i++) {
+          final row = sheet.rows[i];
+          if (row.length >= 3) {
+            final idV = normalizeId(row[0]?.value);
+            final nameV = _cleanCell(row[1]?.value);
+            final mobV = normalizePhone(row[2]?.value);
+            final govV = row.length > 3 ? _cleanCell(row[3]?.value) : '';
+            final cityV = row.length > 4 ? _cleanCell(row[4]?.value) : '';
+            final neighV = row.length > 5 ? _cleanCell(row[5]?.value) : '';
+            if (idV.isNotEmpty || mobV.isNotEmpty) {
+              records.add([idV, nameV, mobV, govV, cityV, neighV]);
+            }
+          }
+        }
+        break;
+      }
+    }
+
+    if (records.isEmpty) return 0;
+
+    int processed = 0;
+    const int batchSize = 500;
+    for (int i = 0; i < records.length; i += batchSize) {
+      final end = (i + batchSize < records.length) ? i + batchSize : records.length;
+      final batch = db.batch();
+      for (int j = i; j < end; j++) {
+        final r = records[j];
+        batch.rawInsert(
+          'INSERT OR IGNORE INTO mobile_directory (id_num, full_name, mobile, governorate, city, neighborhood) VALUES (?, ?, ?, ?, ?, ?)',
+          r,
+        );
+      }
+      await batch.commit(noResult: true);
+      processed = end;
+      if (onProgress != null) onProgress(processed);
+    }
+
+    return records.length;
+  }
+
+  static Future<Map<String, List<Map<String, dynamic>>>> lookupByIds(Database db, List<dynamic> idList) async {
+    final Map<String, List<Map<String, dynamic>>> resultMap = {};
+    if (idList.isEmpty) return resultMap;
+    try {
+      await initTable(db);
+      final Set<String> cleanIds = {};
+      for (final item in idList) {
+        final n = normalizeId(item);
+        if (n.isNotEmpty) {
+          cleanIds.add(n);
+          cleanIds.add('0$n');
+        }
+      }
+      if (cleanIds.isEmpty) return resultMap;
+      final listIds = cleanIds.toList();
+      const int chunkSize = 900;
+      for (int i = 0; i < listIds.length; i += chunkSize) {
+        final end = (i + chunkSize < listIds.length) ? i + chunkSize : listIds.length;
+        final chunk = listIds.sublist(i, end);
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        final rows = await db.rawQuery(
+          'SELECT id_num, full_name, mobile, governorate, city, neighborhood FROM mobile_directory WHERE id_num IN ($placeholders)',
+          chunk,
+        );
+        for (final r in rows) {
+          final uid = normalizeId(r['id_num']);
+          resultMap.putIfAbsent(uid, () => []).add(Map<String, dynamic>.from(r));
+        }
+      }
+    } catch (_) {}
+    return resultMap;
+  }
+
+  static Future<List<Map<String, dynamic>>> searchByPhone(Database db, String phoneQ) async {
+    final cleanQ = phoneQ.trim();
+    if (cleanQ.isEmpty) return [];
+    try {
+      await initTable(db);
+      final normP = normalizePhone(cleanQ);
+      final digitsOnly = cleanQ.replaceAll(RegExp(r'\D'), '');
+      final rows = await db.rawQuery(
+        '''
+        SELECT id_num, full_name, mobile, governorate, city, neighborhood
+        FROM mobile_directory
+        WHERE mobile LIKE ? OR mobile LIKE ? OR mobile LIKE ?
+        LIMIT 2000
+        ''',
+        ['%$cleanQ%', '%$normP%', digitsOnly.isNotEmpty ? '%$digitsOnly%' : '%$cleanQ%'],
+      );
+      return rows.map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
 class ActivityLogger {
   static Future<void> initTable(Database db) async {
     await db.execute('''
@@ -238,6 +446,7 @@ class AppConfigManager {
           final uObj = Map<String, dynamic>.from(entry.value ?? {});
           final uPerms = Map<String, dynamic>.from(uObj['perms'] ?? {});
           uPerms.putIfAbsent('video_search', () => entry.key == 'admin');
+          uPerms.putIfAbsent('view_mobile', () => entry.key == 'admin');
           uObj['perms'] = uPerms;
           users[entry.key] = uObj;
         }
@@ -245,6 +454,7 @@ class AppConfigManager {
           final adminPerms = Map<String, dynamic>.from(users['admin']['perms'] ?? {});
           adminPerms['view_logs'] = true;
           adminPerms['video_search'] = true;
+          adminPerms['view_mobile'] = true;
           adminPerms['prevent_screenshot'] = false;
           users['admin']['perms'] = adminPerms;
           users['admin']['query_limit'] = 0;
@@ -269,6 +479,7 @@ class AppConfigManager {
           'perms': {
             'view_photo': true,
             'view_details': true,
+            'view_mobile': true,
             'view_relations': true,
             'bulk_search': true,
             'export_data': true,
@@ -287,6 +498,7 @@ class AppConfigManager {
           'perms': {
             'view_photo': false,
             'view_details': false,
+            'view_mobile': false,
             'view_relations': false,
             'bulk_search': false,
             'export_data': false,
