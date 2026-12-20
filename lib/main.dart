@@ -2010,15 +2010,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     if (mounted) setState(() => _busy = false);
 
-    if (_cancelVideoScan) {
-      if (mounted) setState(() => _statusText = 'تم إيقاف فحص الفيديو.');
-      return;
-    }
-
     if (videoFaces.isEmpty) {
       if (mounted) {
-        setState(() => _statusText = 'لم يتم اكتشاف وجوه واضحة في الفيديو.');
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجوه واضحة في الفيديو!')));
+        setState(() => _statusText = _cancelVideoScan
+            ? 'تم إيقاف فحص الفيديو (لم يتم اكتشاف وجوه قبل الإيقاف).'
+            : 'لم يتم اكتشاف وجوه واضحة في الفيديو.');
+        if (!_cancelVideoScan) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لم يتم اكتشاف أي وجوه واضحة في الفيديو!')));
+        }
       }
       return;
     }
