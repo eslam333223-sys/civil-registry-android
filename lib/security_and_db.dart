@@ -252,10 +252,13 @@ class MobileDirectoryManager {
   static Future<int> importFile(Database db, String filePath, {void Function(int count)? onProgress}) async {
     await initTable(db);
     final List<List<String>> records = [];
-    final lowerPath = filePath.toLowerCase();
+    final bytes = await File(filePath).readAsBytes();
+    if (bytes.isEmpty) return 0;
 
-    if (lowerPath.endsWith('.csv')) {
-      final bytes = await File(filePath).readAsBytes();
+    // فحص التوقيع الحقيقي للملف: ملفات xlsx الحقيقية تبدأ بـ PK (0x50, 0x4B)
+    final bool isRealXlsx = bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B;
+
+    if (!isRealXlsx) {
       String content;
       try {
         content = utf8.decode(bytes);
@@ -272,7 +275,7 @@ class MobileDirectoryManager {
         final row = _parseCsvLine(line);
         if (row.length >= 3) {
           final idV = normalizeId(row[0]);
-          final nameV = _cleanCell(row[1]);
+          final nameV = _cleanCell(row[1]).replaceAll(RegExp(r'\s+'), ' ');
           final mobV = normalizePhone(row[2]);
           final govV = row.length > 3 ? _cleanCell(row[3]) : '';
           final cityV = row.length > 4 ? _cleanCell(row[4]) : '';
@@ -283,23 +286,22 @@ class MobileDirectoryManager {
         }
       }
     } else {
-      final bytes = await File(filePath).readAsBytes();
       final excel = xl.Excel.decodeBytes(bytes);
       for (final table in excel.tables.keys) {
         final sheet = excel.tables[table];
         if (sheet == null) continue;
-        for (int i = 1; i < sheet.rows.length; i++) {
-          final row = sheet.rows[i];
-          if (row.length >= 3) {
-            final idV = normalizeId(row[0]?.value);
-            final nameV = _cleanCell(row[1]?.value);
-            final mobV = normalizePhone(row[2]?.value);
-            final govV = row.length > 3 ? _cleanCell(row[3]?.value) : '';
-            final cityV = row.length > 4 ? _cleanCell(row[4]?.value) : '';
-            final neighV = row.length > 5 ? _cleanCell(row[5]?.value) : '';
-            if (idV.isNotEmpty || mobV.isNotEmpty) {
-              records.add([idV, nameV, mobV, govV, cityV, neighV]);
-            }
+        final rowsList = sheet.rows;
+        for (int i = 1; i < rowsList.length; i++) {
+          final row = rowsList[i];
+          if (row.length < 3) continue;
+          final idV = normalizeId(row[0]?.value);
+          final nameV = _cleanCell(row[1]?.value).replaceAll(RegExp(r'\s+'), ' ');
+          final mobV = normalizePhone(row[2]?.value);
+          final govV = row.length > 3 ? _cleanCell(row[3]?.value) : '';
+          final cityV = row.length > 4 ? _cleanCell(row[4]?.value) : '';
+          final neighV = row.length > 5 ? _cleanCell(row[5]?.value) : '';
+          if (idV.isNotEmpty || mobV.isNotEmpty) {
+            records.add([idV, nameV, mobV, govV, cityV, neighV]);
           }
         }
         break;
