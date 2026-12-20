@@ -171,6 +171,7 @@ class _PermissionsPageState extends State<PermissionsPage> {
   final Map<String, String> _permLabels = const {
     'view_photo': 'السماح بعرض الصورة الشخصية لصاحب الهوية',
     'view_details': 'السماح بعرض التفاصيل الإضافية (الحالة، الوفاة، الأم، الميلاد)',
+    'view_mobile': 'السماح بعرض أرقام الجوالات والعناوين التفصيلية والبحث بالجوال',
     'view_relations': 'السماح بعرض شجرة الأقارب وصلة القرابة',
     'bulk_search': 'السماح بالبحث الجماعي (كشف Excel أو لصق أرقام)',
     'export_data': 'السماح بتصدير النتائج إلى Excel',
