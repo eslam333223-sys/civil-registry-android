@@ -65,11 +65,24 @@ class _LoginScreenState extends State<LoginScreen> {
   final _userCtrl = TextEditingController(text: 'admin');
   final _passCtrl = TextEditingController();
   String _err = '';
+  String _appVersionLabel = '';
 
   @override
   void initState() {
     super.initState();
     applyScreenSecurity(true);
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    if (!Platform.isAndroid) return;
+    try {
+      const channel = MethodChannel('com.abdelal.civilregistry/security');
+      final ver = await channel.invokeMethod<String>('getAppVersion');
+      if (ver != null && ver.isNotEmpty && mounted) {
+        setState(() => _appVersionLabel = ver);
+      }
+    } catch (_) {}
   }
 
   void _login() {
@@ -149,6 +162,22 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 6),
                     const Text(kOwnerLine1, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
                     const Text(kOwnerLine2, textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: Colors.white70)),
+                    if (_appVersionLabel.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
+                        ),
+                        child: Text(
+                          'الإصدار: $_appVersionLabel',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],                    
                     const SizedBox(height: 20),
                     TextField(
                       controller: _userCtrl,
@@ -2394,19 +2423,59 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final mobText = canViewMobile ? (r['_mobile'] ?? '').toString().trim() : '';
     final addrText = canViewMobile ? (r['_address_det'] ?? '').toString().trim() : '';
     final isMobileOnly = r['_mobile_only'] == true;
+    final canPhoto = isAdmin || perms['view_photo'] == true;
+    final bool showThumb = canPhoto && !isMobileOnly && (_groupedFaceResults.isNotEmpty || _photoColumn != null);
 
     return Card(
       color: const Color(0xFF1E293B),
       margin: const EdgeInsets.symmetric(vertical: 3.5),
       child: ListTile(
         dense: true,
-        leading: indexNumber != null
-            ? CircleAvatar(
-                radius: 14,
-                backgroundColor: isMobileOnly ? const Color(0xFF0D9488) : const Color(0xFF1E3A8A),
-                child: Text('$indexNumber', style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        leading: showThumb
+            ? FutureBuilder<Uint8List?>(
+                future: _fetchPersonPhoto(r['id']),
+                builder: (context, snap) {
+                  final imgBytes = snap.data;
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFF38BDF8), width: 1.2),
+                        ),
+                        child: imgBytes != null
+                            ? ClipRRect(
+                                borderRadius: BorderRadius.circular(7),
+                                child: Image.memory(imgBytes, fit: BoxFit.cover),
+                              )
+                            : const Icon(Icons.person, color: Colors.white38, size: 28),
+                      ),
+                      if (indexNumber != null)
+                        Positioned(
+                          top: -4,
+                          right: -4,
+                          child: CircleAvatar(
+                            radius: 10,
+                            backgroundColor: const Color(0xFF1E3A8A),
+                            child: Text('$indexNumber', style: const TextStyle(fontSize: 9.5, color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               )
-            : null,
+            : (indexNumber != null
+                ? CircleAvatar(
+                    radius: 14,
+                    backgroundColor: isMobileOnly ? const Color(0xFF0D9488) : const Color(0xFF1E3A8A),
+                    child: Text('$indexNumber', style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                  )
+                : null),
         title: Row(
           children: [
             Expanded(
@@ -2551,9 +2620,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: const Color(0xFF1E293B),
-          title: Text(
-            _appVersionLabel.isNotEmpty ? 'استعلام سجل مدني (v$_appVersionLabel)' : 'استعلام سجل مدني',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
+          title: const Text(
+            'استعلام سجل مدني',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8)),
           ),
           actions: [
             if (isAdmin || perms['view_logs'] == true)
@@ -2608,7 +2677,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       children: [
                         Expanded(
                           child: Text(
-                            'المستخدم: $displayName | الحصة: $quotaText$verTag',
+                            'المستخدم: $displayName | الحصة: $quotaText
                             style: const TextStyle(fontSize: 11.5, color: Color(0xFF22C55E), fontWeight: FontWeight.bold),
                           ),
                         ),
@@ -2633,7 +2702,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             _miniBtn('بحث جماعي', Icons.playlist_add_check, const Color(0xFF0284C7), _showBulkSearchDialog),
                           if (isAdmin || perms['export_data'] == true)
                             _miniBtn('تصدير Excel', Icons.table_view, const Color(0xFF15803D), _exportToExcel),
-                          _miniBtn('مسح الحقول', Icons.cleaning_services, const Color(0xFF475569), _clearSearchFields),
                         ],
                       ),
                     ),
@@ -2656,14 +2724,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true, border: OutlineInputBorder()),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        ElevatedButton(
-                          onPressed: _executeSearch,
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                          child: const Text('بحث'),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 105,
+                          child: ElevatedButton.icon(
+                            onPressed: _executeSearch,
+                            icon: const Icon(Icons.badge, size: 16),
+                            label: const Text('بحث', style: TextStyle(fontWeight: FontWeight.bold)),
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                          ),
                         ),
-                        if (canViewMobile) ...[
-                          const SizedBox(width: 6),
+                      ],
+                    ),
+                    if (canViewMobile) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
                           Expanded(
                             child: TextField(
                               controller: _mobileCtrl,
@@ -2672,15 +2748,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               decoration: const InputDecoration(labelText: 'رقم الجوال', isDense: true, border: OutlineInputBorder()),
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          ElevatedButton(
-                            onPressed: _searchByMobile,
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
-                            child: const Text('بالجوال'),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 105,
+                            child: ElevatedButton.icon(
+                              onPressed: _searchByMobile,
+                              icon: const Icon(Icons.phone_android, size: 16),
+                              label: const Text('بالجوال', style: TextStyle(fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+                            ),
                           ),
                         ],
-                      ],
-                    ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -2698,7 +2778,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         const SizedBox(width: 6),
                         Expanded(child: _smallField(_motherCtrl, 'اسم الأم')),
                         const SizedBox(width: 6),
-                        Expanded(child: _smallField(_birthCtrl, 'الميلاد (سنة/تاريخ)')),
+                        Expanded(child: _smallField(_birthCtrl, 'سنة الميلاد')),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -2713,16 +2793,140 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        ElevatedButton.icon(
+                        const SizedBox(width: 8),
+                        Column(
+                          children: [
+                            SizedBox(
+                              width: 125,
+                              child: ElevatedButton.icon(
+                                onPressed: _executeSearch,
+                                icon: const Icon(Icons.search, size: 17),
+                                label: const Text('بحث بالاسم', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            SizedBox(
+                              width: 125,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _idCtrl,
+                          keyboardType: TextInputType.number,
+                          onSubmitted: (_) => _executeSearch(),
+                          decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true, border: OutlineInputBorder()),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 105,
+                        child: ElevatedButton.icon(
                           onPressed: _executeSearch,
-                          icon: const Icon(Icons.search, size: 18),
-                          label: const Text('بحث بالاسم'),
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                          icon: const Icon(Icons.badge, size: 16),
+                          label: const Text('بحث', style: TextStyle(fontWeight: FontWeight.bold)),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (canViewMobile) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _mobileCtrl,
+                            keyboardType: TextInputType.phone,
+                            onSubmitted: (_) => _searchByMobile(),
+                            decoration: const InputDecoration(labelText: 'رقم الجوال', isDense: true, border: OutlineInputBorder()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 105,
+                          child: ElevatedButton.icon(
+                            onPressed: _searchByMobile,
+                            icon: const Icon(Icons.phone_android, size: 16),
+                            label: const Text('بالجوال', style: TextStyle(fontWeight: FontWeight.bold)),
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+                          ),
                         ),
                       ],
                     ),
-                    if (isAdmin || perms['face_search'] == true || perms['video_search'] == true) ...[
+                  ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _smallField(_fNameCtrl, 'الاسم الأول')),
+                      const SizedBox(width: 6),
+                      Expanded(child: _smallField(_sNameCtrl, 'اسم الأب')),
+                      const SizedBox(width: 6),
+                      Expanded(child: _smallField(_tNameCtrl, 'اسم الجد')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(child: _smallField(_lNameCtrl, 'العائلة')),
+                      const SizedBox(width: 6),
+                      Expanded(child: _smallField(_motherCtrl, 'اسم الأم')),
+                      const SizedBox(width: 6),
+                      Expanded(child: _smallField(_birthCtrl, 'سنة الميلاد')),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _govVal,
+                          isDense: true,
+                          decoration: const InputDecoration(labelText: 'المحافظة', isDense: true, border: OutlineInputBorder()),
+                          items: _govOptions.map((g) => DropdownMenuItem(value: g, child: Text(g, style: const TextStyle(fontSize: 12)))).toList(),
+                          onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Column(
+                        children: [
+                          SizedBox(
+                            width: 125,
+                            child: ElevatedButton.icon(
+                              onPressed: _executeSearch,
+                              icon: const Icon(Icons.search, size: 17),
+                              label: const Text('بحث بالاسم', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF16A34A),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          SizedBox(
+                            width: 125,
+                            child: ElevatedButton.icon(
+                              onPressed: _clearSearchFields,
+                              icon: const Icon(Icons.cleaning_services, size: 15),
+                              label: const Text('مسح الحقول', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF475569),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  
                       const SizedBox(height: 8),
                       Row(
                         children: [
