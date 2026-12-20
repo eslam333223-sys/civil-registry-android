@@ -2810,105 +2810,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ),
                             const SizedBox(height: 5),
-                            SizedBox(
-                              width: 125,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _idCtrl,
-                          keyboardType: TextInputType.number,
-                          onSubmitted: (_) => _executeSearch(),
-                          decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true, border: OutlineInputBorder()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        width: 105,
-                        child: ElevatedButton.icon(
-                          onPressed: _executeSearch,
-                          icon: const Icon(Icons.badge, size: 16),
-                          label: const Text('بحث', style: TextStyle(fontWeight: FontWeight.bold)),
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (canViewMobile) ...[
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _mobileCtrl,
-                            keyboardType: TextInputType.phone,
-                            onSubmitted: (_) => _searchByMobile(),
-                            decoration: const InputDecoration(labelText: 'رقم الجوال', isDense: true, border: OutlineInputBorder()),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 105,
-                          child: ElevatedButton.icon(
-                            onPressed: _searchByMobile,
-                            icon: const Icon(Icons.phone_android, size: 16),
-                            label: const Text('بالجوال', style: TextStyle(fontWeight: FontWeight.bold)),
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(child: _smallField(_fNameCtrl, 'الاسم الأول')),
-                      const SizedBox(width: 6),
-                      Expanded(child: _smallField(_sNameCtrl, 'اسم الأب')),
-                      const SizedBox(width: 6),
-                      Expanded(child: _smallField(_tNameCtrl, 'اسم الجد')),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(child: _smallField(_lNameCtrl, 'العائلة')),
-                      const SizedBox(width: 6),
-                      Expanded(child: _smallField(_motherCtrl, 'اسم الأم')),
-                      const SizedBox(width: 6),
-                      Expanded(child: _smallField(_birthCtrl, 'سنة الميلاد')),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<String>(
-                          value: _govVal,
-                          isDense: true,
-                          decoration: const InputDecoration(labelText: 'المحافظة', isDense: true, border: OutlineInputBorder()),
-                          items: _govOptions.map((g) => DropdownMenuItem(value: g, child: Text(g, style: const TextStyle(fontSize: 12)))).toList(),
-                          onChanged: (v) => setState(() => _govVal = v ?? 'الكل'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(
-                        children: [
-                          SizedBox(
-                            width: 125,
-                            child: ElevatedButton.icon(
-                              onPressed: _executeSearch,
-                              icon: const Icon(Icons.search, size: 17),
-                              label: const Text('بحث بالاسم', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF16A34A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 5),
                           SizedBox(
                             width: 125,
                             child: ElevatedButton.icon(
@@ -2926,7 +2827,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                  
+                      ],
+                    ),
+                    if (isAdmin || perms['face_search'] == true || perms['video_search'] == true) ...[
                       const SizedBox(height: 8),
                       Row(
                         children: [
