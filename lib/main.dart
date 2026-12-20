@@ -284,6 +284,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_busy) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
       _sealEncryptedDbAsync();
     } else if (state == AppLifecycleState.resumed && _dbPath.isNotEmpty) {
@@ -673,18 +674,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
+    setState(() {
+      _busy = true;
+      _statusText = 'يرجى اختيار ملف كشف الجوالات (CSV أو Excel)...';
+    });
+
     try {
       final res = await FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: ['csv', 'xlsx', 'xls'],
       );
-      if (res == null || res.files.single.path == null) return;
+      if (res == null || res.files.single.path == null) {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _statusText = 'تم إلغاء اختيار الملف.';
+          });
+        }
+        return;
+      }
 
       final filePath = res.files.single.path!;
-      setState(() {
-        _busy = true;
-        _statusText = 'جاري استيراد كشف الجوالات والعناوين...';
-      });
+      await _ensureDbReady();
+      if (mounted) {
+        setState(() => _statusText = 'جاري استيراد كشف الجوالات والعناوين...');
+      }
 
       final count = await MobileDirectoryManager.importFile(
         _db!,
