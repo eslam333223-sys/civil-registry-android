@@ -265,7 +265,126 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _photoIdColumn;
   String? _photoColumn;
   final _faceService = OfflineFaceService();
+  final ValueNotifier<String> _progressMsgNotifier = ValueNotifier<String>('');
+  bool _progressDialogOpen = false;
 
+  void _showFancyProgressDialog({
+    required String title,
+    required String initialMsg,
+    required IconData icon,
+    Color accentColor = const Color(0xFF38BDF8),
+    bool allowCancelVideo = false,
+  }) {
+    _progressMsgNotifier.value = initialMsg;
+    if (_progressDialogOpen || !mounted) return;
+    _progressDialogOpen = true;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: accentColor, width: 1.8),
+              boxShadow: [
+                BoxShadow(
+                  color: accentColor.withOpacity(0.35),
+                  blurRadius: 18,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: accentColor.withOpacity(0.15),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: accentColor.withOpacity(0.6), width: 1.5),
+                  ),
+                  child: Icon(icon, size: 38, color: accentColor),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.bold,
+                    color: accentColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: 32,
+                  height: 32,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 3,
+                    valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ValueListenableBuilder<String>(
+                  valueListenable: _progressMsgNotifier,
+                  builder: (_, msg, __) => Text(
+                    msg,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Colors.white,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                if (allowCancelVideo) ...[
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        setState(() => _cancelVideoScan = true);
+                        _progressMsgNotifier.value = 'جاري إيقاف الفحص وتجهيز الوجوه المكتشفة...';
+                      },
+                      icon: const Icon(Icons.stop_circle, size: 18),
+                      label: const Text('إيقاف الفحص وعرض المكتشف', style: TextStyle(fontWeight: FontWeight.bold)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.redAccent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ).then((_) {
+      _progressDialogOpen = false;
+    });
+  }
+
+  void _closeFancyProgressDialog() {
+    if (_progressDialogOpen && mounted) {
+      _progressDialogOpen = false;
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+  }
   final _idCtrl = TextEditingController();
   final _mobileCtrl = TextEditingController();
   final _fNameCtrl = TextEditingController();
@@ -1856,11 +1975,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _busy = true;
       _statusText = 'جاري اكتشاف جميع الوجوه في الصورة...';
     });
+    _showFancyProgressDialog(
+      title: 'تحليل الصورة بالذكاء الاصطناعي',
+      initialMsg: 'جاري فحص الصورة واكتشاف جميع الوجوه بدقة عالية...\nيرجى الانتظار لحظات',
+      icon: Icons.face_retouching_natural,
+      accentColor: const Color(0xFFA855F7),
+    );
 
     List<DetectedFaceItem> detectedFaces = [];
     try {
       detectedFaces = await _faceService.detectAndExtractFaces(picked.path, _faceDir);
     } catch (e) {
+      _closeFancyProgressDialog();
       if (mounted) {
         setState(() {
           _busy = false;
@@ -1871,6 +1997,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
+    _closeFancyProgressDialog();
     if (mounted) setState(() => _busy = false);
 
     if (detectedFaces.isEmpty) {
@@ -1896,6 +2023,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _results = [];
       _statusText = 'جاري مطابقة ${chosenFaces.length} وجه مع قاعدة البيانات...';
     });
+    _showFancyProgressDialog(
+      title: 'مطابقة البصمة الحيوية',
+      initialMsg: 'جاري البحث ومطابقة ${chosenFaces.length} وجه مع قاعدة البيانات...',
+      icon: Icons.manage_search,
+      accentColor: const Color(0xFF22C55E),
+    );
 
     try {
       final groupedMatches = await _faceService.searchSelectedFaces(
@@ -1946,6 +2079,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
       }
     } finally {
+      _closeFancyProgressDialog();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -1981,6 +2115,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _busy = true;
       _statusText = 'جاري استخراج الوجوه من الفيديو (0%)...';
     });
+    _showFancyProgressDialog(
+      title: 'فحص وتحليل مقطع الفيديو',
+      initialMsg: 'جاري مسح إطارات الفيديو واستخراج الوجوه المميزة (0%)...',
+      icon: Icons.video_camera_back,
+      accentColor: const Color(0xFF38BDF8),
+      allowCancelVideo: true,
+    );
 
     List<DetectedFaceItem> videoFaces = [];
     try {
@@ -1991,6 +2132,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         onProgress: (progress, timeStr, foundCount) {
           if (mounted) {
             final pct = (progress * 100).toStringAsFixed(0);
+            _progressMsgNotifier.value = 'تقدم الفحص: $pct% (الوقت: $timeStr)\nعدد الوجوه المكتشفة حتى الآن: $foundCount';
             setState(() {
               _statusText = 'تحليل الفيديو: $pct% ($timeStr) | وجوه مميزة: $foundCount';
             });
@@ -1998,6 +2140,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         },
       );
     } catch (e) {
+      _closeFancyProgressDialog();
       if (mounted) {
         setState(() {
           _busy = false;
@@ -2008,6 +2151,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
+    _closeFancyProgressDialog();
     if (mounted) setState(() => _busy = false);
 
     if (videoFaces.isEmpty) {
@@ -2037,6 +2181,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _results = [];
       _statusText = 'جاري مطابقة ${chosenFaces.length} شخص من الفيديو مع قاعدة البيانات...';
     });
+    _showFancyProgressDialog(
+      title: 'مطابقة وجوه الفيديو',
+      initialMsg: 'جاري مطابقة ${chosenFaces.length} شخص مع قاعدة بيانات السجل المدني...',
+      icon: Icons.person_search,
+      accentColor: const Color(0xFF22C55E),
+    );
 
     try {
       final groupedMatches = await _faceService.searchSelectedFaces(
@@ -2091,10 +2241,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ: $e')));
       }
     } finally {
+      _closeFancyProgressDialog();
       if (mounted) setState(() => _busy = false);
     }
   }
-
+          
   Future<void> _exportToExcel() async {
     if (!isAdmin && perms['export_data'] != true) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية تصدير البيانات')));
