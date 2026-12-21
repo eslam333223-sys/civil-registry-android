@@ -45,7 +45,10 @@ jobs:
           if kt_files:
               kt_code = """package com.abdelal.civilregistry.civil_registry_app
 
+          import android.hardware.biometrics.BiometricManager
+          import android.hardware.biometrics.BiometricPrompt
           import android.os.Build
+          import android.os.CancellationSignal
           import android.os.SystemClock
           import android.view.WindowManager
           import io.flutter.embedding.android.FlutterActivity
@@ -75,6 +78,32 @@ jobs:
                           } catch (e: Exception) {
                               result.success("")
                           }
+                      } else if (call.method == "authenticateBiometric") {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                              try {
+                                  val prompt = BiometricPrompt.Builder(this)
+                                      .setTitle("تسجيل الدخول السريع")
+                                      .setSubtitle("استخدم بصمة الإصبع أو بصمة الوجه للدخول")
+                                      .setNegativeButton("إلغاء", mainExecutor) { _, _ ->
+                                          result.success(false)
+                                      }
+                                      .build()
+                                  prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                                      override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) {
+                                          super.onAuthenticationSucceeded(res)
+                                          result.success(true)
+                                      }
+                                      override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                                          super.onAuthenticationError(errorCode, errString)
+                                          result.success(false)
+                                      }
+                                  })
+                              } catch (e: Exception) {
+                                  result.success(false)
+                              }
+                          } else {
+                              result.success(false)
+                          }
                       } else {
                           result.notImplemented()
                       }
@@ -84,7 +113,7 @@ jobs:
           """
               with open(kt_files[0], "w", encoding="utf-8") as f:
                   f.write(kt_code)
-          '
+          '          '
       - name: Get Dependencies & Build APK
         run: |
           python3 - << 'PYEOF'
