@@ -66,12 +66,34 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passCtrl = TextEditingController();
   String _err = '';
   String _appVersionLabel = '';
+  bool _rememberMe = false;
+  bool _biometricEnabled = false;
+  bool _hasSavedBiometricCreds = false;
 
   @override
   void initState() {
     super.initState();
     applyScreenSecurity(true);
     _loadAppVersion();
+    _loadSavedLoginPrefs();
+  }
+
+  Future<void> _loadSavedLoginPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rem = prefs.getBool('login_remember_me') ?? false;
+    final bio = prefs.getBool('login_biometric_enabled') ?? false;
+    final savedU = prefs.getString('login_saved_user') ?? '';
+    final savedP = prefs.getString('login_saved_pass') ?? '';
+    if (!mounted) return;
+    setState(() {
+      _rememberMe = rem;
+      _biometricEnabled = bio;
+      _hasSavedBiometricCreds = bio && savedU.isNotEmpty && savedP.isNotEmpty;
+      if (rem && savedU.isNotEmpty) {
+        _userCtrl.text = savedU;
+        _passCtrl.text = savedP;
+      }
+    });
   }
 
   Future<void> _loadAppVersion() async {
@@ -85,7 +107,30 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {}
   }
 
-  void _login() {
+  Future<void> _loginWithBiometric() async {
+    if (!Platform.isAndroid) return;
+    final prefs = await SharedPreferences.getInstance();
+    final savedU = prefs.getString('login_saved_user') ?? '';
+    final savedP = prefs.getString('login_saved_pass') ?? '';
+    if (savedU.isEmpty || savedP.isEmpty) {
+      setState(() => _err = 'يرجى تسجيل الدخول بكلمة المرور مرة واحدة مع تفعيل خيار البصمة أولاً.');
+      return;
+    }
+
+    try {
+      const channel = MethodChannel('com.abdelal.civilregistry/security');
+      final bool? ok = await channel.invokeMethod<bool>('authenticateBiometric');
+      if (ok == true) {
+        _userCtrl.text = savedU;
+        _passCtrl.text = savedP;
+        await _login(fromBiometric: true);
+      }
+    } catch (_) {
+      setState(() => _err = 'تعذر التحقق من البصمة على هذا الجهاز.');
+    }
+  }
+
+  Future<void> _login({bool fromBiometric = false}) async {
     final u = _userCtrl.text.trim();
     final pw = _passCtrl.text;
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
@@ -98,6 +143,19 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _err = 'كلمة المرور غير صحيحة.');
       return;
     }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('login_remember_me', _rememberMe);
+    await prefs.setBool('login_biometric_enabled', _biometricEnabled);
+    if (_rememberMe || _biometricEnabled) {
+      await prefs.setString('login_saved_user', u);
+      await prefs.setString('login_saved_pass', pw);
+    } else {
+      await prefs.remove('login_saved_user');
+      await prefs.remove('login_saved_pass');
+    }
+
+    if (!mounted) return;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(builder: (_) => HomeScreen(cfg: widget.cfg, username: u, userObj: uObj)),
@@ -177,8 +235,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: const TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
                         ),
                       ),
-                    ],                    
-                    const SizedBox(height: 20),
+                    ],
+                    const SizedBox(height: 18),
                     TextField(
                       controller: _userCtrl,
                       decoration: InputDecoration(
@@ -202,20 +260,66 @@ class _LoginScreenState extends State<LoginScreen> {
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
+                    const SizedBox(height: 6),
+                    CheckboxListTile(
+                      value: _rememberMe,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: const Color(0xFF38BDF8),
+                      title: const Text('حفظ اسم المستخدم وكلمة المرور', style: TextStyle(fontSize: 12.5, color: Colors.white)),
+                      onChanged: (v) => setState(() => _rememberMe = v ?? false),
+                    ),
+                    CheckboxListTile(
+                      value: _biometricEnabled,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: const Color(0xFF22C55E),
+                      title: const Text('تفعيل الدخول ببصمة الإصبع / الوجه', style: TextStyle(fontSize: 12.5, color: Colors.white)),
+                      onChanged: (v) async {
+                        final val = v ?? false;
+                        setState(() => _biometricEnabled = val);
+                        if (!val) {
+                          final prefs = await SharedPreferences.getInstance();
+                          await prefs.setBool('login_biometric_enabled', false);
+                          setState(() => _hasSavedBiometricCreds = false);
+                        }
+                      },
+                    ),
                     if (_err.isNotEmpty) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Text(_err, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold)),
                     ],
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 14),
                     SizedBox(
                       width: double.infinity,
                       height: 48,
                       child: ElevatedButton(
-                        onPressed: _login,
+                        onPressed: () => _login(),
                         style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2563EB), foregroundColor: Colors.white),
                         child: const Text('دخول للنظام', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                       ),
                     ),
+                    if (_biometricEnabled && _hasSavedBiometricCreds) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: OutlinedButton.icon(
+                          onPressed: _loginWithBiometric,
+                          icon: const Icon(Icons.fingerprint, size: 24, color: Color(0xFF22C55E)),
+                          label: const Text(
+                            'دخول سريع ببصمة الإصبع / الوجه',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF22C55E)),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Color(0xFF22C55E), width: 1.5),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
