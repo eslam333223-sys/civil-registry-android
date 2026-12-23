@@ -2524,6 +2524,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         WHERE r.id_1 = ?
       ''', [uid]);
       family = await _enrichRowsWithMobile(rawFam.map((e) => Map<String, dynamic>.from(e)).toList());
+
+      String parseBirthForSort(dynamic bd) {
+        final s = (bd ?? '').toString().trim();
+        if (s.isEmpty || s == '-' || s.toLowerCase() == 'none') return '9999-99-99';
+        final parts = s.split(' ')[0].replaceAll('/', '-').replaceAll('.', '-').split('-');
+        if (parts.length == 3) {
+          if (parts[0].length == 4) {
+            return '${parts[0].padLeft(4, '0')}-${parts[1].padLeft(2, '0')}-${parts[2].padLeft(2, '0')}';
+          } else {
+            return '${parts[2].padLeft(4, '0')}-${parts[1].padLeft(2, '0')}-${parts[0].padLeft(2, '0')}';
+          }
+        }
+        return '9999-99-99';
+      }
+
+      family.sort((a, b) => parseBirthForSort(a['birth_date']).compareTo(parseBirthForSort(b['birth_date'])));
     }
 
     if (!mounted) return;
