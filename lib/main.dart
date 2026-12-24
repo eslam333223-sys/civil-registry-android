@@ -2828,15 +2828,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           backgroundColor: const Color(0xFF1E293B),
           actions: [
-            if (isAdmin)
+            if (isAdmin) ...[
               IconButton(
-                tooltip: 'لوحة تحكم المسؤول',
+                tooltip: 'إدارة الصلاحيات والمستخدمين',
                 icon: const Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24)),
                 onPressed: () async {
-                  await showAdminDialog(context, widget.cfg, _db);
-                  setState(() {});
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PermissionsPage(
+                        cfg: widget.cfg,
+                        onLog: (a, d, c) => _recordActivity(a, d, c),
+                      ),
+                    ),
+                  );
+                  if (mounted) setState(() {});
                 },
               ),
+              if (_db != null)
+                IconButton(
+                  tooltip: 'سجل حركات النظام',
+                  icon: const Icon(Icons.history, color: Color(0xFF38BDF8)),
+                  onPressed: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ActivityLogsPage(db: _db!, isAdmin: isAdmin),
+                      ),
+                    );
+                  },
+                ),
+            ],
             IconButton(
               tooltip: 'إغلاق التطبيق نهائياً',
               icon: const Icon(Icons.power_settings_new, color: Colors.redAccent),
@@ -2886,6 +2908,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ),
                           ),
+
                           ElevatedButton.icon(
                             onPressed: _pickDatabaseFile,
                             icon: const Icon(Icons.folder_open, size: 16),
