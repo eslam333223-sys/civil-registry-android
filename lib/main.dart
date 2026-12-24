@@ -2736,6 +2736,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final bool isMobileOnly = r['_mobile_only'] == true;
     final bool isDeceased = _isPersonDeceased(r);
     final canDet = isAdmin || perms['view_details'] == true;
+    final canPhoto = isAdmin || perms['view_photo'] == true;
     final String deadDateStr = (r['dead_date'] ?? '').toString().trim();
 
     return Card(
@@ -2747,15 +2748,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         onTap: () => _showPersonDetails(r),
-        leading: CircleAvatar(
-          backgroundColor: isDeceased
-              ? Colors.grey.shade900
-              : (sim != null ? const Color(0xFF16A34A) : (isMobileOnly ? const Color(0xFF0D9488) : const Color(0xFF2563EB))),
-          child: Icon(
-            isDeceased ? Icons.person_off : (sim != null ? Icons.face : (isMobileOnly ? Icons.phone_android : Icons.person)),
-            color: Colors.white,
-          ),
-        ),
+        leading: (canPhoto && !isMobileOnly)
+            ? FutureBuilder<Uint8List?>(
+                future: _fetchPersonPhoto(r['id']),
+                builder: (context, snap) {
+                  final bytes = snap.data;
+                  if (bytes != null) {
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.memory(bytes, width: 46, height: 54, fit: BoxFit.cover),
+                    );
+                  }
+                  return CircleAvatar(
+                    backgroundColor: isDeceased
+                        ? Colors.grey.shade900
+                        : (sim != null ? const Color(0xFF16A34A) : const Color(0xFF2563EB)),
+                    child: Icon(
+                      isDeceased ? Icons.person_off : (sim != null ? Icons.face : Icons.person),
+                      color: Colors.white,
+                    ),
+                  );
+                },
+              )
+            : CircleAvatar(
+                backgroundColor: isDeceased
+                    ? Colors.grey.shade900
+                    : (sim != null ? const Color(0xFF16A34A) : (isMobileOnly ? const Color(0xFF0D9488) : const Color(0xFF2563EB))),
+                child: Icon(
+                  isDeceased ? Icons.person_off : (sim != null ? Icons.face : (isMobileOnly ? Icons.phone_android : Icons.person)),
+                  color: Colors.white,
+                ),
+              ),
         title: Text(fullName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
         subtitle: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2798,7 +2821,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
   @override
   Widget build(BuildContext context) {
     final limit = isAdmin ? 0 : ((widget.userObj['query_limit'] as int?) ?? 0);
@@ -2821,7 +2843,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 13),
               ),
               const Text(
-                'المقدم: محمد عادل عبد العال - مدير فرع المعلومات',
+                kOwnerLine1,
                 style: TextStyle(fontSize: 10.5, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold),
               ),
             ],
@@ -3052,7 +3074,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           Expanded(
                             child: OutlinedButton(
                               onPressed: _busy ? null : _clearSearchFields,
-                              child: const Text('مسح', style: TextStyle(fontSize: 12)),
+                              child: const Text('مسح', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
+
                             ),
                           ),
                         ],
