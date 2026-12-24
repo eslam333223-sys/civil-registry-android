@@ -2833,7 +2833,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 tooltip: 'لوحة تحكم المسؤول',
                 icon: const Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24)),
                 onPressed: () async {
-                  await showAdminPanelDialog(context: context, cfg: widget.cfg, db: _db);
+                  await showAdminDialog(context, widget.cfg, _db);
                   setState(() {});
                 },
               ),
