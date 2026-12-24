@@ -2842,10 +2842,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 'مرحباً: $displayName | الحصة: $quotaTxt${_appVersionLabel.isNotEmpty ? ' | v$_appVersionLabel' : ''}',
                 style: const TextStyle(fontSize: 13),
               ),
-              const Text(
-                kOwnerLine1,
-                style: TextStyle(fontSize: 10.5, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold),
-              ),
             ],
           ),
           backgroundColor: const Color(0xFF1E293B),
@@ -3062,20 +3058,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(width: 6),
                           Expanded(
-                            flex: 2,
+                            flex: 4,
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _showBulkSearchDialog,
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
-                              icon: const Icon(Icons.playlist_add_check, size: 18),
-                              label: const Text('جماعي / Excel', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0284C7),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                              ),
+                              icon: const Icon(Icons.playlist_add_check, size: 17),
+                              label: const Text('جماعي / Excel', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 5),
                           Expanded(
+                            flex: 2,
                             child: OutlinedButton(
                               onPressed: _busy ? null : _clearSearchFields,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                              ),
                               child: const Text('مسح', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
-
                             ),
                           ),
                         ],
