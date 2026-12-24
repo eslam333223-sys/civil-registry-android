@@ -257,8 +257,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         prefixIcon: const Icon(Icons.lock),
                         filled: true,
                         fillColor: const Color(0xFF0F172A),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),     
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -2834,7 +2833,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 tooltip: 'لوحة تحكم المسؤول',
                 icon: const Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24)),
                 onPressed: () async {
-                  await showDialog(context: context, builder: (_) => AdminPanelDialog(cfg: widget.cfg, db: _db));
+                  await showAdminPanelDialog(context: context, cfg: widget.cfg, db: _db);
                   setState(() {});
                 },
               ),
