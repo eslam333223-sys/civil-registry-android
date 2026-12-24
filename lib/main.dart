@@ -257,7 +257,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         prefixIcon: const Icon(Icons.lock),
                         filled: true,
                         fillColor: const Color(0xFF0F172A),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),     
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -362,14 +362,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _busy = false;
   bool _cancelVideoScan = false;
   String _statusText = 'جاري البحث عن قاعدة البيانات...';
-  List<Map<String, dynamic>> _results = [];
-  List<FaceResultGroup> _groupedFaceResults = [];
+  var _results = <Map<String, dynamic>>[];
+  var _groupedFaceResults = <FaceResultGroup>[];
   List<String>? _userColumns;
   String? _photoTable;
   String? _photoIdColumn;
   String? _photoColumn;
   final _faceService = OfflineFaceService();
-  final ValueNotifier<String> _progressMsgNotifier = ValueNotifier<String>('');
+  final _progressMsgNotifier = ValueNotifier<String>('');
   bool _progressDialogOpen = false;
 
   void _showFancyProgressDialog({
@@ -498,7 +498,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _motherCtrl = TextEditingController();
   final _birthCtrl = TextEditingController();
   String _govVal = 'الكل';
-  List<String> _govOptions = ['الكل', 'شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح'];
+  var _govOptions = <String>['الكل', 'شمال غزة', 'غزة', 'الوسطى', 'خانيونس', 'رفح'];
 
   bool get isAdmin => widget.username == 'admin' || widget.userObj['role'] == 'admin';
   Map<String, dynamic> get perms => Map<String, dynamic>.from(widget.userObj['perms'] ?? {});
@@ -653,7 +653,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final gov = (row['governorate'] ?? '-').toString();
     final int accurateFamCnt = await _calculateAccurateFamilyCount(row);
     final String detailedAge = _calculateDetailedAge(row['birth_date']?.toString());
-    final bool isDead = _isPersonDeceased(row);
 
     final sb = StringBuffer();
     sb.writeln('📋 *بيانات السجل المدني*');
@@ -661,7 +660,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     sb.writeln('👤 *الاسم الكامل:* $fullName');
     sb.writeln('🆔 *رقم الهوية:* $uid');
     sb.writeln('📍 *المحافظة:* $gov');
-    sb.writeln('🕯️ *الحالة:* ${isDead ? 'متوفي' : 'على قيد الحياة'}');
 
     if (canViewMobile) {
       final mob = (row['_mobile'] ?? '').toString().trim();
@@ -689,8 +687,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       sb.writeln('🌳 *الأقارب والعائلة (${familyRows.length}):*');
       for (final fr in familyRows) {
         final rName = '${fr['f_name'] ?? ''} ${fr['sec_name'] ?? ''} ${fr['third_name'] ?? ''} ${fr['l_name'] ?? ''}'.trim();
-        final rStatus = _isPersonDeceased(fr) ? 'متوفي' : 'على قيد الحياة';
-        sb.writeln('• ${fr['type'] ?? 'قريب'}: $rName (هوية: ${fr['id'] ?? '-'} | ميلاد: ${fr['birth_date'] ?? '-'} | $rStatus)');
+        sb.writeln('• ${fr['type'] ?? 'قريب'}: $rName (هوية: ${fr['id'] ?? '-'} | ميلاد: ${fr['birth_date'] ?? '-'})');
       }
     }
 
@@ -994,7 +991,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
   }
-
   Future<void> _linkFaceIndexFolder() async {
     await _ensureStoragePermission();
     final autoFound = await OfflineFaceService.locateFaceDataDir(_dbPath, '');
@@ -1322,6 +1318,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+
   Future<void> _showGovernoratePopulationDialog(String govName, int totalCount) async {
     final formattedCount = _formatNumberWithCommas(totalCount);
     if (!mounted) return;
@@ -1383,7 +1380,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<String> _buildBirthDateVariants(String input) {
     final clean = input.trim();
     if (clean.isEmpty) return [];
-    final variants = <String>{clean};
+    final Set<String> variants = {clean};
 
     variants.add(clean.replaceAll('/', '-').replaceAll('.', '-'));
     variants.add(clean.replaceAll('-', '/').replaceAll('.', '/'));
@@ -1412,6 +1409,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     return variants.toList();
   }
+
 
   Future<void> _searchByMobile() async {
     final mobQ = _mobileCtrl.text.trim();
@@ -1447,8 +1445,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
 
-      final idVariants = <dynamic>{};
-      final mobByNormId = <String, Map<String, dynamic>>{};
+      final Set<dynamic> idVariants = {};
+      final Map<String, Map<String, dynamic>> mobByNormId = {};
       for (final m in mobMatches) {
         final rawId = (m['id_num'] ?? '').toString().trim();
         final normId = MobileDirectoryManager.normalizeId(rawId);
@@ -1466,8 +1464,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
 
-      final combinedRows = <Map<String, dynamic>>[];
-      final foundNormIds = <String>{};
+      final List<Map<String, dynamic>> combinedRows = [];
+      final Set<String> foundNormIds = {};
 
       if (idVariants.isNotEmpty) {
         final idList = idVariants.toList();
@@ -1527,6 +1525,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+
   Future<void> _executeSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -1578,9 +1577,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
 
-    final where = <String>[];
-    final params = <dynamic>[];
-    final logParts = <String>[];
+    final List<String> where = [];
+    final List<dynamic> params = [];
+    final List<String> logParts = [];
 
     if (idTxt.isNotEmpty) {
       where.add('id = ?');
@@ -1663,6 +1662,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+
   Future<void> _showBulkSearchDialog() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -1743,9 +1743,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+
   List<dynamic> _extractIdsFromText(String raw) {
     final matches = RegExp(r'\d{5,15}').allMatches(raw);
-    final uniqueIds = <dynamic>{};
+    final Set<dynamic> uniqueIds = {};
     for (final m in matches) {
       final token = m.group(0)!;
       uniqueIds.add(int.tryParse(token) ?? token);
@@ -1768,7 +1769,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       final fileBytes = await File(res.files.single.path!).readAsBytes();
       final excel = xl.Excel.decodeBytes(fileBytes);
-      final extractedIds = <dynamic>{};
+      final Set<dynamic> extractedIds = {};
 
       for (final table in excel.tables.keys) {
         final sheet = excel.tables[table];
@@ -1818,7 +1819,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
 
     try {
-      final allFound = <Map<String, dynamic>>[];
+      final List<Map<String, dynamic>> allFound = [];
       const int chunkSize = 900;
 
       for (int i = 0; i < ids.length; i += chunkSize) {
@@ -1826,8 +1827,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final chunk = ids.sublist(i, end);
         final placeholders = List.filled(chunk.length, '?').join(',');
 
-        final whereParts = <String>['id IN ($placeholders)'];
-        final queryParams = <dynamic>[...chunk];
+        final List<String> whereParts = ['id IN ($placeholders)'];
+        final List<dynamic> queryParams = [...chunk];
 
         if (_govVal != 'الكل') {
           whereParts.add('TRIM(governorate) = ?');
@@ -1866,12 +1867,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+
+
   Future<List<DetectedFaceItem>?> _showFaceSelectionDialog(
     List<DetectedFaceItem> detectedFaces, {
     required String titleText,
     String? subtitleText,
   }) async {
-    final selectedIndices = Set<int>.from(List<int>.generate(detectedFaces.length, (i) => i));
+    final Set<int> selectedIndices = Set<int>.from(List<int>.generate(detectedFaces.length, (i) => i));
 
     return await showDialog<List<DetectedFaceItem>>(
       context: context,
@@ -2035,7 +2038,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
   Future<void> _searchByFace() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -2096,7 +2098,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       accentColor: const Color(0xFFA855F7),
     );
 
-    List<DetectedFaceItem> detectedFaces = [];
+    var detectedFaces = <DetectedFaceItem>[];
     try {
       detectedFaces = await _faceService.detectAndExtractFaces(picked.path, _faceDir);
     } catch (e) {
@@ -2151,12 +2153,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         topKPerFace: 10,
       );
 
-      final List<FaceResultGroup> builtGroups = [];
-      final List<Map<String, dynamic>> flatAll = [];
+      final builtGroups = <FaceResultGroup>[];
+      final flatAll = <Map<String, dynamic>>[];
 
       for (final faceItem in chosenFaces) {
         final matches = groupedMatches[faceItem.faceNum] ?? [];
-        final List<Map<String, dynamic>> groupRows = [];
+        final groupRows = <Map<String, dynamic>>[];
         for (final m in matches) {
           final rawId = m.id;
           final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [rawId]);
@@ -2197,7 +2199,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _searchByVideo() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -2237,7 +2238,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       allowCancelVideo: true,
     );
 
-    List<DetectedFaceItem> videoFaces = [];
+    var videoFaces = <DetectedFaceItem>[];
     try {
       videoFaces = await _faceService.detectAndExtractFacesFromVideo(
         videoPath: videoPath,
@@ -2309,12 +2310,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         topKPerFace: 10,
       );
 
-      final List<FaceResultGroup> builtGroups = [];
-      final List<Map<String, dynamic>> flatAll = [];
+      final builtGroups = <FaceResultGroup>[];
+      final flatAll = <Map<String, dynamic>>[];
 
       for (final faceItem in chosenFaces) {
         final matches = groupedMatches[faceItem.faceNum] ?? [];
-        final List<Map<String, dynamic>> groupRows = [];
+        final groupRows = <Map<String, dynamic>>[];
         for (final m in matches) {
           final rawId = m.id;
           final rows = await _db!.rawQuery('SELECT * FROM users WHERE id = ?', [rawId]);
@@ -2359,7 +2360,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _busy = false);
     }
   }
-
   Future<void> _exportToExcel() async {
     if (!isAdmin && perms['export_data'] != true) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('ليس لديك صلاحية تصدير البيانات')));
@@ -2377,7 +2377,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       xl.TextCellValue('رقم الهوية'),
       xl.TextCellValue('الاسم الكامل'),
       xl.TextCellValue('المحافظة'),
-      xl.TextCellValue('الحالة'),
       if (canViewMobile) ...[
         xl.TextCellValue('رقم الجوال'),
         xl.TextCellValue('المدينة / الحي'),
@@ -2395,14 +2394,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     for (int i = 0; i < _results.length; i++) {
       final r = _results[i];
       final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
-      final isDead = _isPersonDeceased(r);
       sheet.appendRow([
         xl.IntCellValue(i + 1),
         if (_groupedFaceResults.isNotEmpty) xl.TextCellValue((r['_face_label'] ?? '').toString()),
         xl.TextCellValue((r['id'] ?? '').toString()),
         xl.TextCellValue(fullName),
         xl.TextCellValue((r['governorate'] ?? '').toString()),
-        xl.TextCellValue(isDead ? 'متوفي' : 'على قيد الحياة'),
         if (canViewMobile) ...[
           xl.TextCellValue((r['_mobile'] ?? '').toString()),
           xl.TextCellValue((r['_address_det'] ?? '').toString()),
@@ -2606,7 +2603,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _copyableDetailRow('الاسم الكامل', fullName),
                 _detailRow('المحافظة', '${row['governorate'] ?? '-'}'),
                 if (row['_mobile_only'] != true)
-                  _detailRow('الحالة', isDeceased ? 'متوفي' : 'على قيد الحياة'),
+                  _detailRow('الحالة', isDeceased ? 'متوفى' : 'على قيد الحياة'),
                 if (canViewMobile) ...[
                   if (mobText.isNotEmpty) _copyableDetailRow('رقم الجوال', mobText),
                   if (addrText.isNotEmpty) _copyableDetailRow('المدينة / الحي', addrText),
@@ -2645,9 +2642,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              fDead
-                                  ? 'الحالة: متوفى${(canDet && (f['dead_date'] ?? '').toString().trim().isNotEmpty) ? ' (${f['dead_date']})' : ''}'
-                                  : 'الحالة: على قيد الحياة',
+                              fDead ? 'متوفى' : 'على قيد الحياة',
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,
@@ -2693,7 +2688,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
   Widget _detailRow(String k, String v) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
@@ -2735,9 +2729,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final addr = canViewMobile ? (r['_address_det'] ?? '').toString().trim() : '';
     final bool isMobileOnly = r['_mobile_only'] == true;
     final bool isDeceased = _isPersonDeceased(r);
-    final canDet = isAdmin || perms['view_details'] == true;
     final canPhoto = isAdmin || perms['view_photo'] == true;
-    final String deadDateStr = (r['dead_date'] ?? '').toString().trim();
 
     return Card(
       color: isDeceased ? Colors.black : const Color(0xFF1E293B),
@@ -2788,11 +2780,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
             if (!isMobileOnly) ...[
-              const SizedBox(height: 4),
+              const SizedBox(height: 3),
               Text(
-                isDeceased
-                    ? 'الحالة: متوفى${(canDet && deadDateStr.isNotEmpty) ? ' ($deadDateStr)' : ''}'
-                    : 'الحالة: على قيد الحياة',
+                isDeceased ? 'متوفى' : 'على قيد الحياة',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,
@@ -2821,6 +2811,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
   @override
   Widget build(BuildContext context) {
     final limit = isAdmin ? 0 : ((widget.userObj['query_limit'] as int?) ?? 0);
@@ -2841,6 +2832,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Text(
                 'مرحباً: $displayName | الحصة: $quotaTxt${_appVersionLabel.isNotEmpty ? ' | v$_appVersionLabel' : ''}',
                 style: const TextStyle(fontSize: 13),
+              ),
+              const Text(
+                kOwnerLine1,
+                style: TextStyle(fontSize: 10.5, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold),
               ),
             ],
           ),
@@ -2926,7 +2921,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ),
                           ),
-
                           ElevatedButton.icon(
                             onPressed: _pickDatabaseFile,
                             icon: const Icon(Icons.folder_open, size: 16),
@@ -3058,27 +3052,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                           const SizedBox(width: 6),
                           Expanded(
-                            flex: 4,
+                            flex: 2,
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _showBulkSearchDialog,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0284C7),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 6),
-                              ),
-                              icon: const Icon(Icons.playlist_add_check, size: 17),
-                              label: const Text('جماعي / Excel', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                              icon: const Icon(Icons.playlist_add_check, size: 18),
+                              label: const Text('جماعي / Excel', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
                             ),
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 6),
                           Expanded(
-                            flex: 2,
                             child: OutlinedButton(
                               onPressed: _busy ? null : _clearSearchFields,
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                              ),
-                              child: const Text('مسح', maxLines: 1, softWrap: false, style: TextStyle(fontSize: 12)),
+                              child: const Text('مسح', style: TextStyle(fontSize: 12)),
                             ),
                           ),
                         ],
