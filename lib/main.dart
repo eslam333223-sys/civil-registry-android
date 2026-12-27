@@ -646,6 +646,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     return rawRows;
   }
+    String _formatRelationType(Map<String, dynamic> person) {
+    final rawType = (person['type'] ?? 'قريب').toString().trim();
+    if (rawType.contains('ابن') || rawType.contains('ولد')) {
+      final sex = (person['SEX'] ?? '').toString().trim();
+      if (sex.contains('انث') || sex.contains('أنث') || sex == '2' || sex.toUpperCase() == 'F') {
+        return 'ابنة';
+      }
+      return 'ابن';
+    }
+    return rawType;
+  }
   String _extractFirstMotherName(dynamic rawMother) {
     final clean = (rawMother ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
     if (clean.isEmpty || clean == '-' || clean.toLowerCase() == 'null' || clean.toLowerCase() == 'none') {
@@ -712,7 +723,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       sb.writeln('🌳 *الأقارب والعائلة (${familyRows.length}):*');
       for (final fr in familyRows) {
         final rName = '${fr['f_name'] ?? ''} ${fr['sec_name'] ?? ''} ${fr['third_name'] ?? ''} ${fr['l_name'] ?? ''}'.trim();
-        final relType = (fr['type'] ?? 'قريب').toString();
+        final relType = _formatRelationType(fr);
         final isChild = relType.contains('ابن') || relType.contains('بنت') || relType.contains('ولد');
         final motherFirst = (showMotherTag && isChild) ? _extractFirstMotherName(fr['CI_MOTHER_ARB']) : '';
         final motherSuffix = motherFirst.isNotEmpty ? ' | الأم: $motherFirst' : '';
@@ -2562,7 +2573,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     List<Map<String, dynamic>> family = [];
     if (canRel && _db != null && row['_mobile_only'] != true) {
       final rawFam = await _db!.rawQuery('''
-        SELECT r.type, u.id, u.f_name, u.sec_name, u.third_name, u.l_name, u.birth_date, u.CI_MOTHER_ARB, u.marital_status, u.dead_date
+        SELECT r.type, u.id, u.f_name, u.sec_name, u.third_name, u.l_name, u.birth_date, u.CI_MOTHER_ARB,u.SEX, u.marital_status, u.dead_date
         FROM relations r
         JOIN users u ON u.id = r.id_2
         WHERE r.id_1 = ?
@@ -2673,11 +2684,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     const Divider(height: 20),
                     Text('الأقارب والعائلة (${family.length}) - اضغط لفتح الملف:', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
                     const SizedBox(height: 6),
-                    ...family.map((f) {
                       final fName = '${f['f_name'] ?? ''} ${f['sec_name'] ?? ''} ${f['third_name'] ?? ''} ${f['l_name'] ?? ''}'.trim();
                       final fMob = canViewMobile ? (f['_mobile'] ?? '').toString().trim() : '';
                       final fDead = _isPersonDeceased(f);
-                      final relType = (f['type'] ?? '').toString();
+                      final relType = _formatRelationType(f);
                       final isChild = relType.contains('ابن') || relType.contains('بنت') || relType.contains('ولد');
                       final motherFirst = (_hasMultipleWivesOrMothers(family) && isChild)
                           ? _extractFirstMotherName(f['CI_MOTHER_ARB'])
