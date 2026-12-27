@@ -646,6 +646,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     return rawRows;
   }
+  String _extractFirstMotherName(dynamic rawMother) {
+    final clean = (rawMother ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty || clean == '-' || clean.toLowerCase() == 'null' || clean.toLowerCase() == 'none') {
+      return '';
+    }
+    return clean.split(' ').first;
+  }
+
+  bool _hasMultipleWivesOrMothers(List<Map<String, dynamic>> familyRows) {
+    int wivesCount = 0;
+    final Set<String> distinctMothers = {};
+    for (final f in familyRows) {
+      final relType = (f['type'] ?? '').toString();
+      if (relType.contains('زوج')) {
+        wivesCount++;
+      } else if (relType.contains('ابن') || relType.contains('بنت') || relType.contains('ولد')) {
+        final mFirst = _extractFirstMotherName(f['CI_MOTHER_ARB']);
+        if (mFirst.isNotEmpty) {
+          distinctMothers.add(mFirst);
+        }
+      }
+    }
+    return wivesCount > 1 || distinctMothers.length > 1;
+  }
 
   Future<void> _sharePersonRecord(Map<String, dynamic> row, {List<Map<String, dynamic>>? familyRows}) async {
     final fullName = '${row['f_name'] ?? ''} ${row['sec_name'] ?? ''} ${row['third_name'] ?? ''} ${row['l_name'] ?? ''}'.trim();
@@ -683,11 +707,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     if (familyRows != null && familyRows.isNotEmpty && (isAdmin || perms['view_relations'] == true)) {
+      final showMotherTag = _hasMultipleWivesOrMothers(familyRows);
       sb.writeln('━━━━━━━━━━━━━━');
       sb.writeln('🌳 *الأقارب والعائلة (${familyRows.length}):*');
       for (final fr in familyRows) {
         final rName = '${fr['f_name'] ?? ''} ${fr['sec_name'] ?? ''} ${fr['third_name'] ?? ''} ${fr['l_name'] ?? ''}'.trim();
-        sb.writeln('• ${fr['type'] ?? 'قريب'}: $rName (هوية: ${fr['id'] ?? '-'} | ميلاد: ${fr['birth_date'] ?? '-'})');
+        final relType = (fr['type'] ?? 'قريب').toString();
+        final isChild = relType.contains('ابن') || relType.contains('بنت') || relType.contains('ولد');
+        final motherFirst = (showMotherTag && isChild) ? _extractFirstMotherName(fr['CI_MOTHER_ARB']) : '';
+        final motherSuffix = motherFirst.isNotEmpty ? ' | الأم: $motherFirst' : '';
+        sb.writeln('• $relType: $rName (هوية: ${fr['id'] ?? '-'} | ميلاد: ${fr['birth_date'] ?? '-'}$motherSuffix)');
       }
     }
 
@@ -2533,7 +2562,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     List<Map<String, dynamic>> family = [];
     if (canRel && _db != null && row['_mobile_only'] != true) {
       final rawFam = await _db!.rawQuery('''
-        SELECT r.type, u.id, u.f_name, u.sec_name, u.third_name, u.l_name, u.birth_date, u.marital_status, u.dead_date
+        SELECT r.type, u.id, u.f_name, u.sec_name, u.third_name, u.l_name, u.birth_date, u.CI_MOTHER_ARB, u.marital_status, u.dead_date
         FROM relations r
         JOIN users u ON u.id = r.id_2
         WHERE r.id_1 = ?
@@ -2648,6 +2677,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       final fName = '${f['f_name'] ?? ''} ${f['sec_name'] ?? ''} ${f['third_name'] ?? ''} ${f['l_name'] ?? ''}'.trim();
                       final fMob = canViewMobile ? (f['_mobile'] ?? '').toString().trim() : '';
                       final fDead = _isPersonDeceased(f);
+                      final relType = (f['type'] ?? '').toString();
+                      final isChild = relType.contains('ابن') || relType.contains('بنت') || relType.contains('ولد');
+                      final motherFirst = (_hasMultipleWivesOrMothers(family) && isChild)
+                          ? _extractFirstMotherName(f['CI_MOTHER_ARB'])
+                          : '';
                       return Card(
                         color: fDead ? Colors.black : const Color(0xFF0F172A),
                         shape: RoundedRectangleBorder(
@@ -2656,7 +2690,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                         child: ListTile(
                           dense: true,
-                          title: Text('${f['type']}: $fName', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                          title: Text('$relType: $fName', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -2664,6 +2698,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 'هوية: ${f['id']} | ميلاد: ${f['birth_date'] ?? '-'} | ${f['marital_status'] ?? ''}${fMob.isNotEmpty ? '\nجوال: $fMob' : ''}',
                                 style: const TextStyle(fontSize: 11),
                               ),
+                              if (motherFirst.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'الأم: $motherFirst',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: Color(0xFFFBBF24),
+                                  ),
+                                ),
+                              ],
                               const SizedBox(height: 3),
                               Text(
                                 fDead ? 'متوفى' : 'على قيد الحياة',
@@ -2675,6 +2720,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
+
                           trailing: IconButton(
                             tooltip: 'نسخ رقم الهوية',
                             icon: const Icon(Icons.copy, size: 16, color: Color(0xFF38BDF8)),
