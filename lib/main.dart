@@ -2684,6 +2684,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     const Divider(height: 20),
                     Text('الأقارب والعائلة (${family.length}) - اضغط لفتح الملف:', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
                     const SizedBox(height: 6),
+                    ...family.map((f) {
                       final fName = '${f['f_name'] ?? ''} ${f['sec_name'] ?? ''} ${f['third_name'] ?? ''} ${f['l_name'] ?? ''}'.trim();
                       final fMob = canViewMobile ? (f['_mobile'] ?? '').toString().trim() : '';
                       final fDead = _isPersonDeceased(f);
