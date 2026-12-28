@@ -230,7 +230,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           border: Border.all(color: const Color(0xFF38BDF8).withOpacity(0.4)),
                         ),
                         child: Text(
-                          'الإصدار: $_appVersionLabel',
+                          'الإصدار: ${_appVersionLabel.replaceAll(RegExp(r'\s*\(.*?\)'), '')}',
+
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
                         ),
@@ -360,6 +361,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String _faceDir = '';
   bool _dbEncryptedMode = false;
   bool _busy = false;
+  bool _ignoreNextPause = false;
   bool _cancelVideoScan = false;
   String _statusText = 'جاري البحث عن قاعدة البيانات...';
   var _results = <Map<String, dynamic>>[];
@@ -540,14 +542,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _sealEncryptedDbSync();
     super.dispose();
   }
-
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_busy) return;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
-      _sealEncryptedDbAsync();
-    } else if (state == AppLifecycleState.resumed && _dbPath.isNotEmpty) {
-      _openDatabasePath(_dbPath, isAuto: true);
+      if (_ignoreNextPause) return;
+      _sealEncryptedDbSync();
+      if (mounted && state == AppLifecycleState.paused) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (route) => false,
+        );
+      }
     }
   }
 
@@ -2123,10 +2129,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     if (source == null) return;
 
-    final picker = ImagePicker();
-    final picked = await picker.pickImage(source: source, imageQuality: 95);
-    if (picked == null) return;
-
+      final picker = ImagePicker();
+      _ignoreNextPause = true;
+      XFile? picked;
+      try {
+        picked = await picker.pickImage(source: source, imageQuality: 95);
+      } finally {
+        Future.delayed(const Duration(milliseconds: 800), () {
+          _ignoreNextPause = false;
+        });
+      }
+      if (picked == null) return;
     setState(() {
       _busy = true;
       _statusText = 'جاري اكتشاف جميع الوجوه في الصورة...';
