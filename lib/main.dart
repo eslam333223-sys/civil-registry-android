@@ -1565,6 +1565,64 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
 
+  String _normalizeArabicName(String input) {
+    var s = input.trim();
+    s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
+    s = s.replaceAll(RegExp(r'[أإآٱؤئء]'), 'ا');
+    s = s.replaceAll('ة', 'ه');
+    s = s.replaceAll('ي', 'ى');
+    s = s.replaceAll(RegExp(r'\s+'), '');
+    return s.toLowerCase();
+  }
+
+  String _sqlNormCol(String col) {
+    return "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE($col,'')), ' ', ''), 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ؤ', 'ا'), 'ئ', 'ا'), 'ة', 'ه'), 'ي', 'ى'), 'ـ', '')";
+  }
+
+  int _levenshteinDist(String a, String b) {
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    final prev = List<int>.generate(b.length + 1, (i) => i);
+    final curr = List<int>.filled(b.length + 1, 0);
+    for (int i = 0; i < a.length; i++) {
+      curr[0] = i + 1;
+      for (int j = 0; j < b.length; j++) {
+        final cost = a[i] == b[j] ? 0 : 1;
+        final del = prev[j + 1] + 1;
+        final ins = curr[j] + 1;
+        final sub = prev[j] + cost;
+        curr[j + 1] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      for (int j = 0; j <= b.length; j++) {
+        prev[j] = curr[j];
+      }
+    }
+    return prev[b.length];
+  }
+
+  bool _isFuzzyFieldMatch(String query, String target, {bool exactPrefix = true}) {
+    final nq = _normalizeArabicName(query);
+    final nt = _normalizeArabicName(target);
+    if (nq.isEmpty) return true;
+    if (exactPrefix ? nt.startsWith(nq) : nt.contains(nq)) return true;
+
+    final maxErrors = nq.length <= 4 ? 1 : 2;
+    if (exactPrefix) {
+      final compareLen = nt.length < nq.length ? nt.length : nq.length;
+      final sub = nt.substring(0, compareLen);
+      return _levenshteinDist(nq, sub) <= maxErrors;
+    } else {
+      if (_levenshteinDist(nq, nt) <= maxErrors) return true;
+      if (nt.length > nq.length) {
+        for (int i = 0; i <= nt.length - nq.length; i++) {
+          final sub = nt.substring(i, i + nq.length);
+          if (_levenshteinDist(nq, sub) <= maxErrors) return true;
+        }
+      }
+      return false;
+    }
+  }
+
   Future<void> _executeSearch() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
@@ -1626,28 +1684,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       logParts.add('هوية: $idTxt');
     }
     if (fn.isNotEmpty) {
-      where.add('f_name LIKE ?');
-      params.add('$fn%');
+      where.add('${_sqlNormCol('f_name')} LIKE ?');
+      params.add('${_normalizeArabicName(fn)}%');
       logParts.add('أول: $fn');
     }
     if (sn.isNotEmpty) {
-      where.add('sec_name LIKE ?');
-      params.add('$sn%');
+      where.add('${_sqlNormCol('sec_name')} LIKE ?');
+      params.add('${_normalizeArabicName(sn)}%');
       logParts.add('أب: $sn');
     }
     if (tn.isNotEmpty) {
-      where.add('third_name LIKE ?');
-      params.add('$tn%');
+      where.add('${_sqlNormCol('third_name')} LIKE ?');
+      params.add('${_normalizeArabicName(tn)}%');
       logParts.add('جد: $tn');
     }
     if (ln.isNotEmpty) {
-      where.add('l_name LIKE ?');
-      params.add('$ln%');
+      where.add('${_sqlNormCol('l_name')} LIKE ?');
+      params.add('${_normalizeArabicName(ln)}%');
       logParts.add('عائلة: $ln');
     }
     if (mn.isNotEmpty) {
-      where.add('CI_MOTHER_ARB LIKE ?');
-      params.add('%$mn%');
+      where.add('${_sqlNormCol('CI_MOTHER_ARB')} LIKE ?');
+      params.add('%${_normalizeArabicName(mn)}%');
       logParts.add('أم: $mn');
     }
     if (bd.isNotEmpty) {
@@ -1680,12 +1738,65 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _busy = true;
       _groupedFaceResults = [];
       _results = [];
-      _statusText = 'جاري البحث...';
+      _statusText = 'جاري البحث الذكي...';
     });
 
     try {
       final sql = 'SELECT * FROM users WHERE ${where.join(' AND ')}';
-      final rows = await _db!.rawQuery(sql, params);
+      var rows = await _db!.rawQuery(sql, params);
+
+      // في حال عدم وجود نتائج بسبب خطأ إملائي في حرف، نوسّع الاستعلام ونفلتر بالتشابه الإملائي
+      if (rows.isEmpty && idTxt.isEmpty && (fn.isNotEmpty || sn.isNotEmpty || tn.isNotEmpty || ln.isNotEmpty || mn.isNotEmpty)) {
+        final List<String> broadWhere = [];
+        final List<dynamic> broadParams = [];
+
+        void addBroadAnchor(String rawVal, String colName) {
+          final norm = _normalizeArabicName(rawVal);
+          if (norm.length >= 2) {
+            final firstCh = norm[0];
+            final lastCh = norm[norm.length - 1];
+            broadWhere.add('(${_sqlNormCol(colName)} LIKE ? OR ${_sqlNormCol(colName)} LIKE ?)');
+            broadParams.add('$firstCh%');
+            broadParams.add('%$lastCh');
+          }
+        }
+
+        if (fn.isNotEmpty) addBroadAnchor(fn, 'f_name');
+        if (sn.isNotEmpty) addBroadAnchor(sn, 'sec_name');
+        if (tn.isNotEmpty) addBroadAnchor(tn, 'third_name');
+        if (ln.isNotEmpty) addBroadAnchor(ln, 'l_name');
+        if (mn.isNotEmpty) addBroadAnchor(mn, 'CI_MOTHER_ARB');
+        if (bd.isNotEmpty) {
+          final bdVariants = _buildBirthDateVariants(bd);
+          broadWhere.add('(${bdVariants.map((_) => 'birth_date LIKE ?').join(' OR ')})');
+          for (final v in bdVariants) {
+            broadParams.add('%$v%');
+          }
+        }
+        if (_govVal != 'الكل') {
+          broadWhere.add('TRIM(governorate) = ?');
+          broadParams.add(_govVal);
+        }
+
+        if (broadWhere.isNotEmpty) {
+          final candidateRows = await _db!.rawQuery(
+            'SELECT * FROM users WHERE ${broadWhere.join(' AND ')} LIMIT 2500',
+            broadParams,
+          );
+          final fuzzyFiltered = <Map<String, dynamic>>[];
+          for (final r in candidateRows) {
+            if (fn.isNotEmpty && !_isFuzzyFieldMatch(fn, (r['f_name'] ?? '').toString(), exactPrefix: true)) continue;
+            if (sn.isNotEmpty && !_isFuzzyFieldMatch(sn, (r['sec_name'] ?? '').toString(), exactPrefix: true)) continue;
+            if (tn.isNotEmpty && !_isFuzzyFieldMatch(tn, (r['third_name'] ?? '').toString(), exactPrefix: true)) continue;
+            if (ln.isNotEmpty && !_isFuzzyFieldMatch(ln, (r['l_name'] ?? '').toString(), exactPrefix: true)) continue;
+            if (mn.isNotEmpty && !_isFuzzyFieldMatch(mn, (r['CI_MOTHER_ARB'] ?? '').toString(), exactPrefix: false)) continue;
+            fuzzyFiltered.add(r);
+            if (fuzzyFiltered.length >= 200) break;
+          }
+          rows = fuzzyFiltered;
+        }
+      }
+
       final mutable = await _enrichRowsWithMobile(rows.map((e) => Map<String, dynamic>.from(e)).toList());
       if (mounted) {
         setState(() {
@@ -1693,15 +1804,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _statusText = 'عدد النتائج المطابقة: ${_formatNumberWithCommas(mutable.length)} نتيجة';
         });
       }
-      await _recordActivity('بحث نصي', logParts.join(' | '), mutable.length);
+      await _recordActivity('بحث نصي ذكي', logParts.join(' | '), mutable.length);
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('خطأ في البحث: $e')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
-
-
+  
   Future<void> _showBulkSearchDialog() async {
     if (!await _ensureDbReady()) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
