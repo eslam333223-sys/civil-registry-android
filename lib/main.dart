@@ -557,24 +557,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _sealEncryptedDbSync() {
-    if (_dbEncryptedMode && _dbPath.isNotEmpty) {
-      try {
-        SecurityManager.toggleDbLock(_dbPath, lock: true);
-      } catch (_) {}
-    }
+   void _sealEncryptedDbSync() {
+    try {
+      _db?.close();
+      _db = null;
+    } catch (_) {}
   }
 
   Future<void> _sealEncryptedDbAsync() async {
-    if (_dbEncryptedMode && _dbPath.isNotEmpty) {
-      try {
-        if (_db != null && _db!.isOpen) {
-          await _db!.close();
-          _db = null;
-        }
-        await SecurityManager.toggleDbLock(_dbPath, lock: true);
-      } catch (_) {}
-    }
+    try {
+      if (_db != null && _db!.isOpen) {
+        await _db!.close();
+        _db = null;
+      }
+    } catch (_) {}
   }
 
   Future<void> _confirmExitApp() async {
