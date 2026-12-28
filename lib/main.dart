@@ -550,7 +550,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _sealEncryptedDbSync();
       if (mounted && state == AppLifecycleState.paused) {
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          MaterialPageRoute(builder: (_) => LoginScreen(cfg: widget.cfg)),
           (route) => false,
         );
       }
