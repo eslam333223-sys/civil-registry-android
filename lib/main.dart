@@ -3139,7 +3139,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               'هوية: ${r['id']}${empLidno.isNotEmpty ? ' | موظف: $empLidno' : ''} | المحافظة: ${r['governorate'] ?? '-'}${isMobileOnly ? ' | (كشف الجوالات)' : ' | أفراد الأسرة: ${r['fam_cnt'] ?? 1}'}${sim != null ? ' | تطابق: $sim%' : ''}${mob.isNotEmpty ? '\nجوال: $mob${addr.isNotEmpty ? ' | $addr' : ''}' : ''}${altMob.isNotEmpty ? '\nجوال بديل: $altMob' : ''}',
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
-            ),
             if (!isMobileOnly) ...[
               const SizedBox(height: 3),
               Text(
