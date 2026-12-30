@@ -1057,7 +1057,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) Navigator.pop(context);
       await ActivityLogger.log(
         db: _db,
-        username: widget.currentUser,
+        username: widget.username,
         displayName: displayName,
         actionType: 'استيراد ملحق بيانات',
         details: '$detectedType: $count سجل',
@@ -2743,10 +2743,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-    final String detailedAge = _calculateDetailedAge(
-      row['birth_date']?.toString(),
-      deadDateStr: row['dead_date']?.toString(),
-    );
   DateTime? _parseFlexibleDate(String? dateStr) {
     if (dateStr == null) return null;
     final trimmed = dateStr.trim();
