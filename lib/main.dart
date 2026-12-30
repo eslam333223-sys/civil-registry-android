@@ -727,7 +727,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     sb.writeln('📍 *المحافظة:* $gov');
 
     final empLidno = (row['_emp_lidno'] ?? '').toString().trim();
-    if (empLidnoText.isNotEmpty) _copyableDetailRow('الصفة', 'موظف'),
+    if (empLidno.isNotEmpty) sb.writeln('💼 *الصفة:* موظف');,
 
     if (canViewMobile) {
       final mob = (row['_mobile'] ?? '').toString().trim();
