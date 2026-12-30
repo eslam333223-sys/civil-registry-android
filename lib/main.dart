@@ -727,7 +727,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     sb.writeln('📍 *المحافظة:* $gov');
 
     final empLidno = (row['_emp_lidno'] ?? '').toString().trim();
-    if (empLidno.isNotEmpty) sb.writeln('💼 *رقم الموظف (lidno):* $empLidno');
+    if (empLidnoText.isNotEmpty) _copyableDetailRow('الصفة', 'موظف'),
 
     if (canViewMobile) {
       final mob = (row['_mobile'] ?? '').toString().trim();
@@ -2922,7 +2922,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _detailRow('المحافظة', '${row['governorate'] ?? '-'}'),
                   if (row['_mobile_only'] != true)
                     _detailRow('الحالة', isDeceased ? 'متوفى' : 'على قيد الحياة'),
-                            if (empLidnoText.isNotEmpty) _copyableDetailRow('رقم الموظف (lidno)', empLidnoText),
+                            if (empLidnoText.isNotEmpty) _detailRow('الصفة', 'موظف'),
                             if (canViewMobile) ...[
                               if (mobText.isNotEmpty) _copyableDetailRow('رقم الجوال', mobText),
                               if (altMobText.isNotEmpty) _copyableDetailRow('رقم جوال بديل', altMobText),
@@ -3130,7 +3130,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'هوية: ${r['id']}${empLidno.isNotEmpty ? ' | موظف: $empLidno' : ''} | المحافظة: ${r['governorate'] ?? '-'}${isMobileOnly ? ' | (كشف الجوالات)' : ' | أفراد الأسرة: ${r['fam_cnt'] ?? 1}'}${sim != null ? ' | تطابق: $sim%' : ''}${mob.isNotEmpty ? '\nجوال: $mob${addr.isNotEmpty ? ' | $addr' : ''}' : ''}${altMob.isNotEmpty ? '\nجوال بديل: $altMob' : ''}',
+              'هوية: ${r['id']}${empLidno.isNotEmpty ? ' | موظف' : ''} | المحافظة: ${r['governorate'] ?? '-'}${isMobileOnly ? ' | (كشف الجوالات)' : ' | أفراد الأسرة: ${r['fam_cnt'] ?? 1}'}${sim != null ? ' | تطابق: $sim%' : ''}${mob.isNotEmpty ? '\nجوال: $mob${addr.isNotEmpty ? ' | $addr' : ''}' : ''}${altMob.isNotEmpty ? '\nجوال بديل: $altMob' : ''}',
               style: const TextStyle(fontSize: 12, color: Colors.white70),
             ),
             if (!isMobileOnly) ...[
