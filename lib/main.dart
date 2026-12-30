@@ -3299,31 +3299,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       if (isAdmin && _dbPath.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _importMobileDirectoryFile,
-                              icon: const Icon(Icons.contact_phone, size: 17, color: Color(0xFF2DD4BF)),
-                              label: const Text(
-                                'استيراد / تحديث الجوالات',
-                                style: TextStyle(fontSize: 11.5, color: Color(0xFF2DD4BF), fontWeight: FontWeight.bold),
-                              ),
-                            ),
+                                    SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _importMobileDirectoryFile,
+                          icon: const Icon(Icons.contact_phone, size: 17, color: Color(0xFF2DD4BF)),
+                          label: const Text(
+                            'استيراد / تحديث كشف الجوالات (CSV / Excel)',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF2DD4BF), fontWeight: FontWeight.bold),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _importSupplementDialog,
-                              icon: const Icon(Icons.cloud_upload, size: 17, color: Color(0xFF38BDF8)),
-                              label: const Text(
-                                'استيراد ملحق / موظفين',
-                                style: TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
+
                     ],
 
                       const SizedBox(height: 8),
