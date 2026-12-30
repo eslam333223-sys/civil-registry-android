@@ -95,8 +95,8 @@ Future<(bool, String)> verifyLicenseKey(String machineCode, String licenseKey) a
     if (parts.length != 2) {
       return (false, 'صيغة مفتاح التفعيل غير صحيحة.');
     }
-    final expiryStr = parts[0].trim();
-    final sig = parts[1].trim().toUpperCase();
+    final expiryStr = parts.first.trim();
+    final sig = parts.last.trim().toUpperCase();
     final expected = signLicense(machineCode, expiryStr);
     if ('$expiryStr:$sig' != expected) {
       return (false, 'مفتاح التفعيل غير صالح أو مخصص لجهاز آخر.');
@@ -176,6 +176,7 @@ class SecurityManager {
     }
   }
 }
+
 class MobileDirectoryManager {
   static String normalizeId(dynamic rawId) {
     String s = (rawId ?? '').toString().replaceAll(RegExp(r'\D'), '');
@@ -210,11 +211,16 @@ class MobileDirectoryManager {
         governorate TEXT,
         city TEXT,
         neighborhood TEXT,
+        alt_mobile TEXT,
         UNIQUE(id_num, mobile, city, neighborhood)
       )
     ''');
+    try {
+      await db.execute('ALTER TABLE mobile_directory ADD COLUMN alt_mobile TEXT;');
+    } catch (_) {}
     await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_id ON mobile_directory(id_num);');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_phone ON mobile_directory(mobile);');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_alt_phone ON mobile_directory(alt_mobile);');
     await db.execute('CREATE INDEX IF NOT EXISTS idx_mob_name ON mobile_directory(full_name);');
   }
 
@@ -255,8 +261,7 @@ class MobileDirectoryManager {
     final bytes = await File(filePath).readAsBytes();
     if (bytes.isEmpty) return 0;
 
-    // فحص التوقيع الحقيقي للملف: ملفات xlsx الحقيقية تبدأ بـ PK (0x50, 0x4B)
-    final bool isRealXlsx = bytes.length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B;
+    final bool isRealXlsx = bytes.length >= 4 && bytes.elementAt(0) == 0x50 && bytes.elementAt(1) == 0x4B;
 
     if (!isRealXlsx) {
       String content;
@@ -270,18 +275,19 @@ class MobileDirectoryManager {
       }
       final lines = const LineSplitter().convert(content);
       for (int i = 1; i < lines.length; i++) {
-        final line = lines[i].trim();
+        final line = lines.elementAt(i).trim();
         if (line.isEmpty) continue;
         final row = _parseCsvLine(line);
         if (row.length >= 3) {
-          final idV = normalizeId(row[0]);
-          final nameV = _cleanCell(row[1]).replaceAll(RegExp(r'\s+'), ' ');
-          final mobV = normalizePhone(row[2]);
-          final govV = row.length > 3 ? _cleanCell(row[3]) : '';
-          final cityV = row.length > 4 ? _cleanCell(row[4]) : '';
-          final neighV = row.length > 5 ? _cleanCell(row[5]) : '';
-          if (idV.isNotEmpty || mobV.isNotEmpty) {
-            records.add([idV, nameV, mobV, govV, cityV, neighV]);
+          final idV = normalizeId(row.elementAt(0));
+          final nameV = _cleanCell(row.elementAt(1)).replaceAll(RegExp(r'\s+'), ' ');
+          final mobV = normalizePhone(row.elementAt(2));
+          final govV = row.length > 3 ? _cleanCell(row.elementAt(3)) : '';
+          final cityV = row.length > 4 ? _cleanCell(row.elementAt(4)) : '';
+          final neighV = row.length > 5 ? _cleanCell(row.elementAt(5)) : '';
+          final altMobV = row.length > 6 ? _cleanCell(row.elementAt(6)).replaceAll(RegExp(r'\s+'), ' ') : '';
+          if (idV.isNotEmpty || mobV.isNotEmpty || altMobV.isNotEmpty) {
+            records.add([idV, nameV, mobV, govV, cityV, neighV, altMobV]);
           }
         }
       }
@@ -292,16 +298,17 @@ class MobileDirectoryManager {
         if (sheet == null) continue;
         final rowsList = sheet.rows;
         for (int i = 1; i < rowsList.length; i++) {
-          final row = rowsList[i];
+          final row = rowsList.elementAt(i);
           if (row.length < 3) continue;
-          final idV = normalizeId(row[0]?.value);
-          final nameV = _cleanCell(row[1]?.value).replaceAll(RegExp(r'\s+'), ' ');
-          final mobV = normalizePhone(row[2]?.value);
-          final govV = row.length > 3 ? _cleanCell(row[3]?.value) : '';
-          final cityV = row.length > 4 ? _cleanCell(row[4]?.value) : '';
-          final neighV = row.length > 5 ? _cleanCell(row[5]?.value) : '';
-          if (idV.isNotEmpty || mobV.isNotEmpty) {
-            records.add([idV, nameV, mobV, govV, cityV, neighV]);
+          final idV = normalizeId(row.elementAt(0)?.value);
+          final nameV = _cleanCell(row.elementAt(1)?.value).replaceAll(RegExp(r'\s+'), ' ');
+          final mobV = normalizePhone(row.elementAt(2)?.value);
+          final govV = row.length > 3 ? _cleanCell(row.elementAt(3)?.value) : '';
+          final cityV = row.length > 4 ? _cleanCell(row.elementAt(4)?.value) : '';
+          final neighV = row.length > 5 ? _cleanCell(row.elementAt(5)?.value) : '';
+          final altMobV = row.length > 6 ? _cleanCell(row.elementAt(6)?.value).replaceAll(RegExp(r'\s+'), ' ') : '';
+          if (idV.isNotEmpty || mobV.isNotEmpty || altMobV.isNotEmpty) {
+            records.add([idV, nameV, mobV, govV, cityV, neighV, altMobV]);
           }
         }
         break;
@@ -316,9 +323,16 @@ class MobileDirectoryManager {
       final end = (i + batchSize < records.length) ? i + batchSize : records.length;
       final batch = db.batch();
       for (int j = i; j < end; j++) {
-        final r = records[j];
+        final r = records.elementAt(j);
         batch.rawInsert(
-          'INSERT OR IGNORE INTO mobile_directory (id_num, full_name, mobile, governorate, city, neighborhood) VALUES (?, ?, ?, ?, ?, ?)',
+          '''
+          INSERT INTO mobile_directory (id_num, full_name, mobile, governorate, city, neighborhood, alt_mobile)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id_num, mobile, city, neighborhood) DO UPDATE SET
+            alt_mobile = CASE WHEN excluded.alt_mobile != '' THEN excluded.alt_mobile ELSE mobile_directory.alt_mobile END,
+            full_name = CASE WHEN excluded.full_name != '' THEN excluded.full_name ELSE mobile_directory.full_name END,
+            governorate = CASE WHEN excluded.governorate != '' THEN excluded.governorate ELSE mobile_directory.governorate END
+          ''',
           r,
         );
       }
@@ -351,12 +365,12 @@ class MobileDirectoryManager {
         final chunk = listIds.sublist(i, end);
         final placeholders = List.filled(chunk.length, '?').join(',');
         final rows = await db.rawQuery(
-          'SELECT id_num, full_name, mobile, governorate, city, neighborhood FROM mobile_directory WHERE id_num IN ($placeholders)',
+          'SELECT id_num, full_name, mobile, governorate, city, neighborhood, alt_mobile FROM mobile_directory WHERE id_num IN ($placeholders)',
           chunk,
         );
         for (final r in rows) {
           final uid = normalizeId(r['id_num']);
-          resultMap.putIfAbsent(uid, () => []).add(Map<String, dynamic>.from(r));
+          resultMap.putIfAbsent(uid, () => <Map<String, dynamic>>[]).add(Map<String, dynamic>.from(r));
         }
       }
     } catch (_) {}
@@ -365,24 +379,260 @@ class MobileDirectoryManager {
 
   static Future<List<Map<String, dynamic>>> searchByPhone(Database db, String phoneQ) async {
     final cleanQ = phoneQ.trim();
-    if (cleanQ.isEmpty) return [];
+    if (cleanQ.isEmpty) return <Map<String, dynamic>>[];
     try {
       await initTable(db);
       final normP = normalizePhone(cleanQ);
       final digitsOnly = cleanQ.replaceAll(RegExp(r'\D'), '');
+      final dPattern = digitsOnly.isNotEmpty ? '%$digitsOnly%' : '%$cleanQ%';
       final rows = await db.rawQuery(
         '''
-        SELECT id_num, full_name, mobile, governorate, city, neighborhood
+        SELECT id_num, full_name, mobile, governorate, city, neighborhood, alt_mobile
         FROM mobile_directory
         WHERE mobile LIKE ? OR mobile LIKE ? OR mobile LIKE ?
+           OR alt_mobile LIKE ? OR alt_mobile LIKE ? OR alt_mobile LIKE ?
         LIMIT 2000
         ''',
-        ['%$cleanQ%', '%$normP%', digitsOnly.isNotEmpty ? '%$digitsOnly%' : '%$cleanQ%'],
+        ['%$cleanQ%', '%$normP%', dPattern, '%$cleanQ%', '%$normP%', dPattern],
       );
       return rows.map((e) => Map<String, dynamic>.from(e)).toList();
     } catch (_) {
-      return [];
+      return <Map<String, dynamic>>[];
     }
+  }
+}
+class RegistrySupplementManager {
+  static String _clean(dynamic val) {
+    final s = (val ?? '').toString().trim();
+    final low = s.toLowerCase();
+    return (low == 'nan' || low == 'none' || low == 'null') ? '' : s;
+  }
+
+  static dynamic _normDbId(dynamic rawId) {
+    final s = MobileDirectoryManager.normalizeId(rawId);
+    if (s.isEmpty) return '';
+    return int.tryParse(s) ?? s;
+  }
+
+  static Future<void> initTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS employees_directory (
+        row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        id_num TEXT NOT NULL UNIQUE,
+        lidno TEXT,
+        full_name TEXT,
+        address_detail TEXT,
+        city TEXT,
+        governorate TEXT
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_emp_id ON employees_directory(id_num);');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_emp_lidno ON employees_directory(lidno);');
+  }
+
+  static Future<Map<String, List<Map<String, dynamic>>>> lookupEmployeesByIds(Database db, List<dynamic> idList) async {
+    final Map<String, List<Map<String, dynamic>>> resultMap = {};
+    if (idList.isEmpty) return resultMap;
+    try {
+      await initTables(db);
+      final Set<String> cleanIds = {};
+      for (final item in idList) {
+        final n = MobileDirectoryManager.normalizeId(item);
+        if (n.isNotEmpty) {
+          cleanIds.add(n);
+          cleanIds.add('0$n');
+        }
+      }
+      if (cleanIds.isEmpty) return resultMap;
+      final listIds = cleanIds.toList();
+      const int chunkSize = 900;
+      for (int i = 0; i < listIds.length; i += chunkSize) {
+        final end = (i + chunkSize < listIds.length) ? i + chunkSize : listIds.length;
+        final chunk = listIds.sublist(i, end);
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        final rows = await db.rawQuery(
+          'SELECT id_num, lidno, full_name, address_detail, city, governorate FROM employees_directory WHERE id_num IN ($placeholders)',
+          chunk,
+        );
+        for (final r in rows) {
+          final uid = MobileDirectoryManager.normalizeId(r['id_num']);
+          resultMap.putIfAbsent(uid, () => <Map<String, dynamic>>[]).add(Map<String, dynamic>.from(r));
+        }
+      }
+    } catch (_) {}
+    return resultMap;
+  }
+
+  static Future<(String, int)> importSupplementFile(
+    Database db,
+    String filePath, {
+    void Function(int count)? onProgress,
+  }) async {
+    await initTables(db);
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS relations (
+        id_1 INTEGER,
+        id_2 INTEGER,
+        type TEXT
+      )
+    ''');
+
+    final bytes = await File(filePath).readAsBytes();
+    if (bytes.isEmpty) return ('ملف فارغ', 0);
+
+    final List<List<String>> rowsMatrix = [];
+    final bool isRealXlsx = bytes.length >= 4 && bytes.elementAt(0) == 0x50 && bytes.elementAt(1) == 0x4B;
+
+    if (!isRealXlsx) {
+      String content;
+      try {
+        content = utf8.decode(bytes);
+      } catch (_) {
+        content = latin1.decode(bytes);
+      }
+      if (content.startsWith('\uFEFF')) content = content.substring(1);
+      final lines = const LineSplitter().convert(content);
+      for (final l in lines) {
+        if (l.trim().isEmpty) continue;
+        rowsMatrix.add(MobileDirectoryManager._parseCsvLine(l));
+      }
+    } else {
+      final excel = xl.Excel.decodeBytes(bytes);
+      for (final table in excel.tables.keys) {
+        final sheet = excel.tables[table];
+        if (sheet == null) continue;
+        for (final r in sheet.rows) {
+          rowsMatrix.add(r.map((c) => _clean(c?.value)).toList());
+        }
+        break;
+      }
+    }
+
+    if (rowsMatrix.length < 2) return ('لا توجد بيانات', 0);
+
+    final header = rowsMatrix.first.map((h) => _clean(h).toLowerCase()).toList();
+    final headerJoined = header.join('|');
+
+    if (headerJoined.contains('صلة القرابة') || headerJoined.contains('رب الأسرة') || headerJoined.contains('id_1')) {
+      int count = 0;
+      const int batchSize = 500;
+      for (int i = 1; i < rowsMatrix.length; i += batchSize) {
+        final end = (i + batchSize < rowsMatrix.length) ? i + batchSize : rowsMatrix.length;
+        final batch = db.batch();
+        for (int j = i; j < end; j++) {
+          final r = rowsMatrix.elementAt(j);
+          if (r.length < 3) continue;
+          final id1 = _normDbId(r.elementAt(0));
+          final id2 = _normDbId(r.elementAt(1));
+          final relType = _clean(r.elementAt(2));
+          if (id1.toString().isNotEmpty && id2.toString().isNotEmpty) {
+            batch.rawInsert(
+              'INSERT INTO relations (id_1, id_2, type) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM relations WHERE id_1 = ? AND id_2 = ? AND type = ?)',
+              [id1, id2, relType, id1, id2, relType],
+            );
+            count++;
+          }
+        }
+        await batch.commit(noResult: true);
+        if (onProgress != null) onProgress(count);
+      }
+      return ('ملحق العلاقات وصلة القرابة', count);
+    }
+
+    if (headerJoined.contains('lidno') || headerJoined.contains('الاسم الرباعي') || header.length >= 14) {
+      int count = 0;
+      const int batchSize = 500;
+      for (int i = 1; i < rowsMatrix.length; i += batchSize) {
+        final end = (i + batchSize < rowsMatrix.length) ? i + batchSize : rowsMatrix.length;
+        final batch = db.batch();
+        for (int j = i; j < end; j++) {
+          final r = rowsMatrix.elementAt(j);
+          if (r.length < 7) continue;
+          final normIdStr = MobileDirectoryManager.normalizeId(r.elementAt(0));
+          final dbId = _normDbId(r.elementAt(0));
+          if (normIdStr.isEmpty) continue;
+
+          final fullName = _clean(r.elementAt(1));
+          final marital = r.length > 2 ? _clean(r.elementAt(2)) : '';
+          final birth = r.length > 3 ? _clean(r.elementAt(3)) : '';
+          final dead = r.length > 4 ? _clean(r.elementAt(4)) : '';
+          final sex = r.length > 5 ? _clean(r.elementAt(5)) : '';
+          final lidno = r.length > 6 ? _clean(r.elementAt(6)) : '';
+          final addr = r.length > 7 ? _clean(r.elementAt(7)) : '';
+          final gov = r.length > 8 ? _clean(r.elementAt(8)) : '';
+          final city = r.length > 9 ? _clean(r.elementAt(9)) : '';
+          final fn = r.length > 10 ? _clean(r.elementAt(10)) : '';
+          final sn = r.length > 11 ? _clean(r.elementAt(11)) : '';
+          final tn = r.length > 12 ? _clean(r.elementAt(12)) : '';
+          final ln = r.length > 13 ? _clean(r.elementAt(13)) : '';
+          final mother = r.length > 14 ? _clean(r.elementAt(14)) : '';
+
+          batch.rawInsert(
+            '''
+            INSERT INTO employees_directory (id_num, lidno, full_name, address_detail, city, governorate)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id_num) DO UPDATE SET
+              lidno = CASE WHEN excluded.lidno != '' THEN excluded.lidno ELSE employees_directory.lidno END,
+              full_name = CASE WHEN excluded.full_name != '' THEN excluded.full_name ELSE employees_directory.full_name END,
+              address_detail = CASE WHEN excluded.address_detail != '' THEN excluded.address_detail ELSE employees_directory.address_detail END,
+              city = CASE WHEN excluded.city != '' THEN excluded.city ELSE employees_directory.city END,
+              governorate = CASE WHEN excluded.governorate != '' THEN excluded.governorate ELSE employees_directory.governorate END
+            ''',
+            [normIdStr, lidno, fullName, addr, city, gov],
+          );
+
+          if (fn.isNotEmpty) {
+            batch.rawInsert(
+              '''
+              INSERT OR IGNORE INTO users (id, f_name, sec_name, third_name, l_name, birth_date, CI_MOTHER_ARB, governorate, marital_status, dead_date, SEX)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ''',
+              [dbId, fn, sn, tn, ln, birth, mother, gov, marital, dead, sex],
+            );
+          }
+          count++;
+        }
+        await batch.commit(noResult: true);
+        if (onProgress != null) onProgress(count);
+      }
+      return ('بيانات الموظفين وتكميل السجل المدني', count);
+    }
+
+    int count = 0;
+    const int batchSize = 500;
+    for (int i = 1; i < rowsMatrix.length; i += batchSize) {
+      final end = (i + batchSize < rowsMatrix.length) ? i + batchSize : rowsMatrix.length;
+      final batch = db.batch();
+      for (int j = i; j < end; j++) {
+        final r = rowsMatrix.elementAt(j);
+        if (r.length < 8) continue;
+        final dbId = _normDbId(r.elementAt(0));
+        if (dbId.toString().isEmpty) continue;
+
+        final mother = r.length > 1 ? _clean(r.elementAt(1)) : '';
+        final dead = r.length > 2 ? _clean(r.elementAt(2)) : '';
+        final birth = r.length > 3 ? _clean(r.elementAt(3)) : '';
+        final sex = r.length > 4 ? _clean(r.elementAt(4)) : '';
+        final marital = r.length > 5 ? _clean(r.elementAt(5)) : '';
+        final gov = r.length > 6 ? _clean(r.elementAt(6)) : '';
+        final fn = r.length > 7 ? _clean(r.elementAt(7)) : '';
+        final sn = r.length > 8 ? _clean(r.elementAt(8)) : '';
+        final tn = r.length > 9 ? _clean(r.elementAt(9)) : '';
+        final ln = r.length > 10 ? _clean(r.elementAt(10)) : '';
+
+        batch.rawInsert(
+          '''
+          INSERT OR IGNORE INTO users (id, f_name, sec_name, third_name, l_name, birth_date, CI_MOTHER_ARB, governorate, marital_status, dead_date, SEX)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ''',
+          [dbId, fn, sn, tn, ln, birth, mother, gov, marital, dead, sex],
+        );
+        count++;
+      }
+      await batch.commit(noResult: true);
+      if (onProgress != null) onProgress(count);
+    }
+    return ('ملحق السجل المدني', count);
   }
 }
 class ActivityLogger {
@@ -542,7 +792,7 @@ class RegistryQueries {
     if (uid.length != 9 || int.tryParse(uid) == null) return false;
     int total = 0;
     for (int i = 0; i < 9; i++) {
-      final d = int.parse(uid[i]);
+      final d = int.parse(uid.substring(i, i + 1));
       final num = d * (i % 2 == 0 ? 1 : 2);
       total += num < 10 ? num : (num ~/ 10 + num % 10);
     }
@@ -576,4 +826,3 @@ class RegistryQueries {
     ''';
   }
 }
-
