@@ -622,30 +622,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<List<Map<String, dynamic>>> _enrichRowsWithMobile(List<Map<String, dynamic>> rawRows) async {
-    if (!canViewMobile || _db == null || rawRows.isEmpty) return rawRows;
+    if (_db == null || rawRows.isEmpty) return rawRows;
     final ids = rawRows.map((r) => r['id']).where((e) => e != null).toList();
-    final mobMap = await MobileDirectoryManager.lookupByIds(_db!, ids);
-    for (final r in rawRows) {
-      final normId = MobileDirectoryManager.normalizeId(r['id']);
-      final recs = mobMap[normId] ?? [];
-      if (recs.isNotEmpty) {
-        final phones = recs.map((e) => (e['mobile'] ?? '').toString().trim()).where((s) => s.isNotEmpty).toSet().toList();
-        r['_mobile'] = phones.join(' | ');
-        final first = recs.first;
-        final addrParts = [first['city'], first['neighborhood']]
-            .map((e) => (e ?? '').toString().trim())
-            .where((s) => s.isNotEmpty)
-            .toList();
-        r['_address_det'] = addrParts.join(' - ');
-        if ((r['governorate'] ?? '').toString().trim().isEmpty && (first['governorate'] ?? '').toString().trim().isNotEmpty) {
-          r['governorate'] = first['governorate'];
+
+    if (canViewMobile) {
+      final mobMap = await MobileDirectoryManager.lookupByIds(_db!, ids);
+      for (final r in rawRows) {
+        final normId = MobileDirectoryManager.normalizeId(r['id']);
+        final recs = mobMap[normId] ?? <Map<String, dynamic>>[];
+        if (recs.isNotEmpty) {
+          final phones = recs.map((e) => (e['mobile'] ?? '').toString().trim()).where((s) => s.isNotEmpty).toSet().toList();
+          r['_mobile'] = phones.join(' | ');
+          final altPhones = recs.map((e) => (e['alt_mobile'] ?? '').toString().trim()).where((s) => s.isNotEmpty).toSet().toList();
+          r['_alt_mobile'] = altPhones.join(' | ');
+          final first = recs.first;
+          final addrParts = [first['city'], first['neighborhood']]
+              .map((e) => (e ?? '').toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          r['_address_det'] = addrParts.join(' - ');
+          if ((r['governorate'] ?? '').toString().trim().isEmpty && (first['governorate'] ?? '').toString().trim().isNotEmpty) {
+            r['governorate'] = first['governorate'];
+          }
+          r['_mobile_records'] = recs;
         }
-        r['_mobile_records'] = recs;
       }
     }
+
+    final empMap = await RegistrySupplementManager.lookupEmployeesByIds(_db!, ids);
+    for (final r in rawRows) {
+      final normId = MobileDirectoryManager.normalizeId(r['id']);
+      final empRecs = empMap[normId] ?? <Map<String, dynamic>>[];
+      if (empRecs.isNotEmpty) {
+        final firstEmp = empRecs.first;
+        r['_emp_lidno'] = (firstEmp['lidno'] ?? '').toString().trim();
+        final empAddr = [firstEmp['city'], firstEmp['address_detail']]
+            .map((e) => (e ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+            .join(' - ');
+        if (empAddr.isNotEmpty && (r['_address_det'] ?? '').toString().trim().isEmpty) {
+          r['_address_det'] = empAddr;
+        } else if (empAddr.isNotEmpty) {
+          r['_emp_address'] = empAddr;
+        }
+        if ((r['governorate'] ?? '').toString().trim().isEmpty && (firstEmp['governorate'] ?? '').toString().trim().isNotEmpty) {
+          r['governorate'] = firstEmp['governorate'];
+        }
+      }
+    }
+
     return rawRows;
   }
-    String _formatRelationType(Map<String, dynamic> person) {
+
+  String _formatRelationType(Map<String, dynamic> person) {
     final rawType = (person['type'] ?? 'قريب').toString().trim();
     if (rawType.contains('ابن') || rawType.contains('ولد')) {
       final sex = (person['SEX'] ?? '').toString().trim();
@@ -656,6 +686,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     return rawType;
   }
+
   String _extractFirstMotherName(dynamic rawMother) {
     final clean = (rawMother ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
     if (clean.isEmpty || clean == '-' || clean.toLowerCase() == 'null' || clean.toLowerCase() == 'none') {
@@ -686,7 +717,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final uid = (row['id'] ?? '-').toString();
     final gov = (row['governorate'] ?? '-').toString();
     final int accurateFamCnt = await _calculateAccurateFamilyCount(row);
-    final String detailedAge = _calculateDetailedAge(row['birth_date']?.toString());
+    final String detailedAge = _calculateDetailedAge(row['birth_date']?.toString(), deadDateStr: row['dead_date']?.toString());
 
     final sb = StringBuffer();
     sb.writeln('📋 *بيانات السجل المدني*');
@@ -695,10 +726,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     sb.writeln('🆔 *رقم الهوية:* $uid');
     sb.writeln('📍 *المحافظة:* $gov');
 
+    final empLidno = (row['_emp_lidno'] ?? '').toString().trim();
+    if (empLidno.isNotEmpty) sb.writeln('💼 *رقم الموظف (lidno):* $empLidno');
+
     if (canViewMobile) {
       final mob = (row['_mobile'] ?? '').toString().trim();
+      final altMob = (row['_alt_mobile'] ?? '').toString().trim();
       final addr = (row['_address_det'] ?? '').toString().trim();
       if (mob.isNotEmpty) sb.writeln('📱 *رقم الجوال:* $mob');
+      if (altMob.isNotEmpty) sb.writeln('📞 *رقم جوال بديل:* $altMob');
       if (addr.isNotEmpty) sb.writeln('🏘️ *المدينة / الحي:* $addr');
     }
 
@@ -732,6 +768,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     await Share.share(sb.toString().trim(), subject: 'بيانات: $fullName');
   }
+
+    }
 
   Future<bool> _checkAndConsumeQueryQuota({int count = 1}) async {
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
@@ -962,6 +1000,86 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+  Future<void> _importSupplementDialog() async {
+    if (!isAdmin) return;
+    if (!await _ensureDbReady()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+      }
+      return;
+    }
+
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx', 'xls', 'csv'],
+    );
+    if (res == null || res.files.single.path == null) return;
+    final filePath = res.files.single.path!;
+
+    final ValueNotifier<int> counterNotifier = ValueNotifier<int>(0);
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: const Row(
+            children: [
+              Icon(Icons.cloud_upload, color: Color(0xFF38BDF8)),
+              SizedBox(width: 10),
+              Expanded(child: Text('جاري استيراد وربط الملحق...', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ],
+          ),
+          content: ValueListenableBuilder<int>(
+            valueListenable: counterNotifier,
+            builder: (_, val, __) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const LinearProgressIndicator(color: Color(0xFF38BDF8)),
+                const SizedBox(height: 14),
+                Text('تمت معالجة: $val سجل...', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF34D399))),
+                const SizedBox(height: 6),
+                const Text('يتم التعرّف تلقائياً على نوع الملف ودمجه بأمان.', style: TextStyle(fontSize: 12, color: Colors.white60)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      final (detectedType, count) = await RegistrySupplementManager.importSupplementFile(
+        _db!,
+        filePath,
+        onProgress: (c) => counterNotifier.value = c,
+      );
+      if (mounted) Navigator.pop(context);
+      await ActivityLogger.log(
+        db: _db,
+        username: widget.currentUser,
+        displayName: displayName,
+        actionType: 'استيراد ملحق بيانات',
+        details: '$detectedType: $count سجل',
+        resultsCount: count,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: const Color(0xFF065F46), content: Text('تم بنجاح استيراد ($detectedType): $count سجل')),
+        );
+      }
+    } catch (e) {
+      if (mounted) Navigator.pop(context);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: const Color(0xFF991B1B), content: Text('فشل استيراد الملحق: $e')),
+        );
+      }
+    } finally {
+      counterNotifier.dispose();
+    }
   }
 
   Future<void> _importMobileDirectoryFile() async {
@@ -1543,6 +1661,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             'marital_status': '',
             'dead_date': '',
             '_mobile': (m['mobile'] ?? '').toString(),
+            '_alt_mobile': (m['alt_mobile'] ?? '').toString(),
+            '_emp_lidno': '',
             '_address_det': addrParts.join(' - '),
             '_mobile_only': true,
           });
@@ -2625,43 +2745,60 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  String _calculateDetailedAge(String? birthDateStr) {
-    if (birthDateStr == null || birthDateStr.trim().isEmpty) return '';
+    final String detailedAge = _calculateDetailedAge(
+      row['birth_date']?.toString(),
+      deadDateStr: row['dead_date']?.toString(),
+    );
+  DateTime? _parseFlexibleDate(String? dateStr) {
+    if (dateStr == null) return null;
+    final trimmed = dateStr.trim();
+    if (trimmed.isEmpty || trimmed == '-' || trimmed == '0') return null;
+    final low = trimmed.toLowerCase();
+    if (low == 'null' || low == 'none' || low == 'nan') return null;
     try {
-      final clean = birthDateStr.trim().replaceAll('/', '-').replaceAll('.', '-');
+      final datePart = trimmed.split(' ').first;
+      final clean = datePart.replaceAll('/', '-').replaceAll('.', '-');
       final parts = clean.split('-');
-      if (parts.length < 3) return '';
+      if (parts.length < 3) return null;
       int y, m, d;
-      if (parts[0].length == 4) {
-        y = int.parse(parts[0]);
-        m = int.parse(parts[1]);
-        d = int.parse(parts[2].substring(0, 2));
+      if (parts.first.length == 4) {
+        y = int.parse(parts.elementAt(0));
+        m = int.parse(parts.elementAt(1));
+        d = int.parse(parts.elementAt(2).substring(0, 2));
       } else {
-        d = int.parse(parts[0]);
-        m = int.parse(parts[1]);
-        y = int.parse(parts[2].substring(0, 4));
+        d = int.parse(parts.elementAt(0));
+        m = int.parse(parts.elementAt(1));
+        y = int.parse(parts.elementAt(2).substring(0, 4));
       }
-      final birth = DateTime(y, m, d);
-      final now = DateTime.now();
-      if (birth.isAfter(now)) return '';
-
-      int years = now.year - birth.year;
-      int months = now.month - birth.month;
-      int days = now.day - birth.day;
-
-      if (days < 0) {
-        months -= 1;
-        final prevMonthDays = DateTime(now.year, now.month, 0).day;
-        days += prevMonthDays;
-      }
-      if (months < 0) {
-        years -= 1;
-        months += 12;
-      }
-      return '$years سنة و $months شهر و $days يوم';
+      return DateTime(y, m, d);
     } catch (_) {
-      return '';
+      return null;
     }
+  }
+
+  String _calculateDetailedAge(String? birthDateStr, {String? deadDateStr}) {
+    final birth = _parseFlexibleDate(birthDateStr);
+    if (birth == null) return '';
+
+    final deadDate = _parseFlexibleDate(deadDateStr);
+    final endDate = deadDate ?? DateTime.now();
+    if (birth.isAfter(endDate)) return '';
+
+    int years = endDate.year - birth.year;
+    int months = endDate.month - birth.month;
+    int days = endDate.day - birth.day;
+
+    if (days < 0) {
+      months -= 1;
+      final prevMonthDays = DateTime(endDate.year, endDate.month, 0).day;
+      days += prevMonthDays;
+    }
+    if (months < 0) {
+      years -= 1;
+      months += 12;
+    }
+    final suffix = deadDate != null ? ' (عند الوفاة)' : '';
+    return '$years سنة و $months شهر و $days يوم$suffix';
   }
 
   Future<void> _showPersonDetails(
@@ -2674,7 +2811,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final canPhoto = isAdmin || perms['view_photo'] == true;
     final canDet = isAdmin || perms['view_details'] == true;
     final canRel = isAdmin || perms['view_relations'] == true;
-    final String detailedAge = _calculateDetailedAge(row['birth_date']?.toString());
+    final String detailedAge = _calculateDetailedAge(
+      row['birth_date']?.toString(),
+      deadDateStr: row['dead_date']?.toString(),
+    );
+
     final bool isDeceased = _isPersonDeceased(row);
 
     await _recordActivity('عرض تفاصيل/أقارب', 'فتح ملف: $fullName ($uid)', 1);
@@ -2715,6 +2856,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
     if (!mounted) return;
     final mobText = (row['_mobile'] ?? '').toString().trim();
+    final altMobText = (row['_alt_mobile'] ?? '').toString().trim();
+    final empLidnoText = (row['_emp_lidno'] ?? '').toString().trim();
+
     final addrText = (row['_address_det'] ?? '').toString().trim();
 
     void goBackToPrevious(BuildContext dlgCtx) {
@@ -2784,10 +2928,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _detailRow('المحافظة', '${row['governorate'] ?? '-'}'),
                   if (row['_mobile_only'] != true)
                     _detailRow('الحالة', isDeceased ? 'متوفى' : 'على قيد الحياة'),
-                  if (canViewMobile) ...[
-                    if (mobText.isNotEmpty) _copyableDetailRow('رقم الجوال', mobText),
-                    if (addrText.isNotEmpty) _copyableDetailRow('المدينة / الحي', addrText),
-                  ],
+                            if (empLidnoText.isNotEmpty) _copyableDetailRow('رقم الموظف (lidno)', empLidnoText),
+                            if (canViewMobile) ...[
+                              if (mobText.isNotEmpty) _copyableDetailRow('رقم الجوال', mobText),
+                              if (altMobText.isNotEmpty) _copyableDetailRow('رقم جوال بديل', altMobText),
+                              if (addrText.isNotEmpty) _copyableDetailRow('المدينة / الحي', addrText),
+                            ],
+
                   if (row['_mobile_only'] != true) _detailRow('عدد أفراد الأسرة', '$accurateFamCnt'),
                   if (canDet && row['_mobile_only'] != true) ...[
                     _detailRow('تاريخ الميلاد', '${row['birth_date'] ?? '-'}'),
@@ -2936,6 +3083,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
     final sim = r['_sim'];
     final mob = canViewMobile ? (r['_mobile'] ?? '').toString().trim() : '';
+    final altMob = canViewMobile ? (r['_alt_mobile'] ?? '').toString().trim() : '';
+    final empLidno = (r['_emp_lidno'] ?? '').toString().trim();
+
     final addr = canViewMobile ? (r['_address_det'] ?? '').toString().trim() : '';
     final bool isMobileOnly = r['_mobile_only'] == true;
     final bool isDeceased = _isPersonDeceased(r);
@@ -2986,8 +3136,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'هوية: ${r['id']} | المحافظة: ${r['governorate'] ?? '-'}${isMobileOnly ? ' | (كشف الجوالات)' : ' | أفراد الأسرة: ${r['fam_cnt'] ?? 1}'}${sim != null ? ' | تطابق: $sim%' : ''}${mob.isNotEmpty ? '\nجوال: $mob${addr.isNotEmpty ? ' | $addr' : ''}' : ''}',
+              'هوية: ${r['id']}${empLidno.isNotEmpty ? ' | موظف: $empLidno' : ''} | المحافظة: ${r['governorate'] ?? '-'}${isMobileOnly ? ' | (كشف الجوالات)' : ' | أفراد الأسرة: ${r['fam_cnt'] ?? 1}'}${sim != null ? ' | تطابق: $sim%' : ''}${mob.isNotEmpty ? '\nجوال: $mob${addr.isNotEmpty ? ' | $addr' : ''}' : ''}${altMob.isNotEmpty ? '\nجوال بديل: $altMob' : ''}',
               style: const TextStyle(fontSize: 12, color: Colors.white70),
+            ),
             ),
             if (!isMobileOnly) ...[
               const SizedBox(height: 3),
@@ -3154,19 +3305,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ],
                       ),
                       if (isAdmin && _dbPath.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _importMobileDirectoryFile,
-                            icon: const Icon(Icons.contact_phone, size: 17, color: Color(0xFF2DD4BF)),
-                            label: const Text(
-                              'استيراد / تحديث كشف الجوالات والعناوين (CSV / Excel)',
-                              style: TextStyle(fontSize: 11.5, color: Color(0xFF2DD4BF), fontWeight: FontWeight.bold),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _importMobileDirectoryFile,
+                              icon: const Icon(Icons.contact_phone, size: 17, color: Color(0xFF2DD4BF)),
+                              label: const Text(
+                                'استيراد / تحديث الجوالات',
+                                style: TextStyle(fontSize: 11.5, color: Color(0xFF2DD4BF), fontWeight: FontWeight.bold),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _importSupplementDialog,
+                              icon: const Icon(Icons.cloud_upload, size: 17, color: Color(0xFF38BDF8)),
+                              label: const Text(
+                                'استيراد ملحق / موظفين',
+                                style: TextStyle(fontSize: 11.5, color: Color(0xFF38BDF8), fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+
                       const SizedBox(height: 8),
                       Row(
                         children: [
