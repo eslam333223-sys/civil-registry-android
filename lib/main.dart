@@ -769,8 +769,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await Share.share(sb.toString().trim(), subject: 'بيانات: $fullName');
   }
 
-    }
-
   Future<bool> _checkAndConsumeQueryQuota({int count = 1}) async {
     final users = Map<String, dynamic>.from(widget.cfg.data['users'] ?? {});
     final uObj = Map<String, dynamic>.from(users[widget.username] ?? {});
