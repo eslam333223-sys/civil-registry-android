@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'dart:typed_data';
 import 'package:excel/excel.dart' as xl;
 import 'package:file_picker/file_picker.dart';
@@ -3022,6 +3024,26 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   foregroundColor: Colors.black,
                 ),
               ),
+                        ElevatedButton.icon(
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => _CitizenCardDialog(
+                    person: row,
+                    photoBytes: photoBytes,
+                    accurateFamCnt: accurateFamCnt,
+                    detailedAge: detailedAge,
+                    canViewMobile: canViewMobile,
+                    canViewDetails: canDet,
+                    familyRows: family,
+                  ),
+                );
+              },
+              icon: const Icon(Icons.badge, size: 16),
+              label: const Text('بطاقة مواطن', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white),
+            ),
+
             TextButton.icon(
               onPressed: () => _copyToClipboard(fullName, 'الاسم الكامل'),
               icon: const Icon(Icons.copy, size: 16, color: Color(0xFF38BDF8)),
@@ -3443,6 +3465,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               label: const Text('بحث في فيديو', style: TextStyle(fontSize: 12)),
                             ),
                           ),
+                          const SizedBox(width: 6),
+                          ElevatedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () async {
+                                    if (!await _ensureDbReady()) {
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+                                      }
+                                      return;
+                                    }
+                                    if (!mounted) return;
+                                    showDialog(
+                                      context: context,
+                                      builder: (_) => _EmployeeSearchDialog(
+                                        db: _db!,
+                                        govOptions: _govOptions,
+                                        onSelectEmployee: (empId) {
+                                          _idCtrl.text = MobileDirectoryManager.normalizeId(empId);
+                                          _executeSearch();
+                                        },
+                                      ),
+                                    );
+                                  },
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white),
+                            icon: const Icon(Icons.badge_outlined, size: 18),
+                            label: const Text('بحث عن موظف', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                          
                           if (_results.isNotEmpty) ...[
                             const SizedBox(width: 6),
                             ElevatedButton.icon(
@@ -3517,6 +3568,444 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+class _CitizenCardDialog extends StatefulWidget {
+  final Map<String, dynamic> person;
+  final Uint8List? photoBytes;
+  final int accurateFamCnt;
+  final String detailedAge;
+  final bool canViewMobile;
+  final bool canViewDetails;
+  final List<Map<String, dynamic>> familyRows;
+
+  const _CitizenCardDialog({
+    required this.person,
+    required this.photoBytes,
+    required this.accurateFamCnt,
+    required this.detailedAge,
+    required this.canViewMobile,
+    required this.canViewDetails,
+    required this.familyRows,
+  });
+
+  @override
+  State<_CitizenCardDialog> createState() => _CitizenCardDialogState();
+}
+
+class _CitizenCardDialogState extends State<_CitizenCardDialog> {
+  final GlobalKey _cardKey = GlobalKey();
+  bool _sharing = false;
+
+  Future<void> _shareCardImage() async {
+    if (_sharing) return;
+    setState(() => _sharing = true);
+    try {
+      await Future.delayed(const Duration(milliseconds: 60));
+      final boundary = _cardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      final ByteData? byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) return;
+      final Uint8List pngBytes = byteData.buffer.asUint8List();
+
+      final dir = await getTemporaryDirectory();
+      final uid = (widget.person['id'] ?? 'citizen').toString();
+      final file = File('${dir.path}/بطاقة_مواطن_$uid.png');
+      await file.writeAsBytes(pngBytes);
+
+      await Share.shareXFiles(
+        <XFile>[XFile(file.path)],
+        text: 'بطاقة بيانات السجل المدني - هوية: $uid',
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر تصدير البطاقة: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sharing = false);
+    }
+  }
+
+  Widget _cardRow(String label, String value, {Color valColor = Colors.white}) {
+    if (value.trim().isEmpty || value.trim() == '-') return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          SizedBox(
+            width: 112,
+            child: Text('$label:', style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8), fontWeight: FontWeight.bold)),
+          ),
+          Expanded(
+            child: Text(value, style: TextStyle(fontSize: 12.5, color: valColor, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.person;
+    final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+    final uid = (r['id'] ?? '-').toString();
+    final empLidno = (r['_emp_lidno'] ?? '').toString().trim();
+    final deadDate = (r['dead_date'] ?? '').toString().trim();
+    final isDeceased = deadDate.isNotEmpty && deadDate != '-' && deadDate.toLowerCase() != 'null' && deadDate.toLowerCase() != 'none';
+    final mob = (r['_mobile'] ?? '').toString().trim();
+    final altMob = (r['_alt_mobile'] ?? '').toString().trim();
+    final addr = (r['_address_det'] ?? '').toString().trim();
+
+    return Dialog(
+      backgroundColor: const Color(0xFF1E293B),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.badge, color: Color(0xFF2DD4BF)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('معاينة بطاقة المواطن', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white70),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: RepaintBoundary(
+                key: _cardKey,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFF38BDF8), width: 2),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1E293B),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Column(
+                          children: <Widget>[
+                            Text('بطاقة بيانات السجل المدني والاستعلام', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                            SizedBox(height: 2),
+                            Text('$kOwnerLine1 | $kOwnerLine2', style: TextStyle(fontSize: 10.5, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Container(
+                            width: 86,
+                            height: 108,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFF38BDF8), width: 1.5),
+                            ),
+                            child: widget.photoBytes != null
+                                ? ClipRRect(borderRadius: BorderRadius.circular(7), child: Image.memory(widget.photoBytes!, fit: BoxFit.cover))
+                                : const Center(child: Icon(Icons.person, size: 42, color: Colors.white38)),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(fullName, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.bold, color: Colors.white)),
+                                const SizedBox(height: 4),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E293B),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text('رقم الهوية: $uid', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  isDeceased ? 'الحالة: متوفى ($deadDate)' : 'الحالة: على قيد الحياة',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isDeceased ? Colors.redAccent : const Color(0xFF22C55E)),
+                                ),
+                                if (empLidno.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 3),
+                                  const Text('الصفة: موظف', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 18, color: Colors.white24),
+                      _cardRow('المحافظة', '${r['governorate'] ?? '-'}'),
+                      _cardRow('عدد أفراد الأسرة', '${widget.accurateFamCnt}'),
+                      if (widget.canViewDetails) ...<Widget>[
+                        _cardRow('تاريخ الميلاد', '${r['birth_date'] ?? '-'}'),
+                        _cardRow('العمر', widget.detailedAge),
+                        _cardRow('اسم الأم', '${r['CI_MOTHER_ARB'] ?? '-'}'),
+                        _cardRow('الحالة الاجتماعية', '${r['marital_status'] ?? '-'}'),
+                      ],
+                      if (widget.canViewMobile) ...<Widget>[
+                        _cardRow('رقم الجوال', mob, valColor: const Color(0xFF4ADE80)),
+                        _cardRow('جوال بديل', altMob, valColor: const Color(0xFF4ADE80)),
+                        _cardRow('المدينة / الحي', addr, valColor: const Color(0xFF38BDF8)),
+                      ],
+                      if (widget.familyRows.isNotEmpty) ...<Widget>[
+                        const Divider(height: 18, color: Colors.white24),
+                        Text('العلاقات وأفراد الأسرة (${widget.familyRows.length}):', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                        const SizedBox(height: 6),
+                        ...widget.familyRows.take(12).map((f) {
+                          final fn = '${f['f_name'] ?? ''} ${f['sec_name'] ?? ''} ${f['third_name'] ?? ''} ${f['l_name'] ?? ''}'.trim();
+                          final rt = (f['type'] ?? 'قريب').toString().trim();
+                          final fDead = (f['dead_date'] ?? '').toString().trim();
+                          final isFDead = fDead.isNotEmpty && fDead != '-' && fDead.toLowerCase() != 'null' && fDead.toLowerCase() != 'none';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              '• $rt / $fn (${f['id'] ?? '-'}) - ${isFDead ? 'متوفى' : 'حي'}',
+                              style: TextStyle(fontSize: 11, color: isFDead ? Colors.redAccent.shade100 : Colors.white70),
+                            ),
+                          );
+                        }),
+                      ],
+                      const SizedBox(height: 8),
+                      Text(
+                        'تاريخ الإصدار: ${DateTime.now().toString().substring(0, 16)}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(fontSize: 10, color: Colors.white38),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _sharing ? null : _shareCardImage,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF16A34A),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.share),
+                    label: Text(_sharing ? 'جاري تجهيز البطاقة...' : 'مشاركة / حفظ البطاقة كصورة', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmployeeSearchDialog extends StatefulWidget {
+  final Database db;
+  final List<String> govOptions;
+  final void Function(String empId) onSelectEmployee;
+
+  const _EmployeeSearchDialog({
+    required this.db,
+    required this.govOptions,
+    required this.onSelectEmployee,
+  });
+
+  @override
+  State<_EmployeeSearchDialog> createState() => _EmployeeSearchDialogState();
+}
+
+class _EmployeeSearchDialogState extends State<_EmployeeSearchDialog> {
+  final TextEditingController _qCtrl = TextEditingController();
+  String _gov = 'الكل';
+  List<Map<String, dynamic>> _empResults = List<Map<String, dynamic>>.empty(growable: true);
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  Future<void> _search() async {
+    setState(() => _loading = true);
+    try {
+      final q = _qCtrl.text.trim();
+      final List<String> conds = List<String>.empty(growable: true);
+      final List<dynamic> params = List<dynamic>.empty(growable: true);
+
+      if (q.isNotEmpty) {
+        if (RegExp(r'^\d+$').hasMatch(q)) {
+          final norm = MobileDirectoryManager.normalizeId(q);
+          conds.add('(id_num LIKE ? OR lidno LIKE ? OR id_num = ?)');
+          params.addAll(<dynamic>['%$q%', '%$q%', norm]);
+        } else {
+          for (final part in q.split(RegExp(r'\s+')).where((s) => s.isNotEmpty)) {
+            conds.add('(full_name LIKE ? OR address_detail LIKE ? OR city LIKE ?)');
+            params.addAll(<dynamic>['%$part%', '%$part%', '%$part%']);
+          }
+        }
+      }
+      if (_gov != 'الكل') {
+        conds.add('TRIM(governorate) LIKE ?');
+        params.add('%$_gov%');
+      }
+
+      final whereSql = conds.isEmpty ? '' : 'WHERE ${conds.join(' AND ')}';
+      final rows = await widget.db.rawQuery(
+        'SELECT id_num, lidno, full_name, address_detail, city, governorate FROM employees_directory $whereSql LIMIT 300',
+        params,
+      );
+      if (mounted) {
+        setState(() => _empResults = rows.map((e) => Map<String, dynamic>.from(e)).toList());
+      }
+    } catch (_) {
+      if (mounted) setState(() => _empResults = List<Map<String, dynamic>>.empty(growable: true));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: const Color(0xFF1E293B),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: const BoxDecoration(
+              color: Color(0xFF0F172A),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.badge_outlined, color: Color(0xFFFBBF24)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('بحث عن موظف (${_empResults.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                ),
+                IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              children: <Widget>[
+                TextField(
+                  controller: _qCtrl,
+                  onSubmitted: (_) => _search(),
+                  decoration: InputDecoration(
+                    labelText: 'ابحث باسم الموظف، رقم الهوية، أو الحي...',
+                    isDense: true,
+                    filled: true,
+                    fillColor: const Color(0xFF0F172A),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    suffixIcon: IconButton(icon: const Icon(Icons.search, color: Color(0xFFFBBF24)), onPressed: _search),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: widget.govOptions.contains(_gov) ? _gov : 'الكل',
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'المحافظة', isDense: true, border: OutlineInputBorder()),
+                        items: widget.govOptions.map((g) => DropdownMenuItem<String>(value: g, child: Text(g, style: const TextStyle(fontSize: 12)))).toList(),
+                        onChanged: (v) {
+                          setState(() => _gov = v ?? 'الكل');
+                          _search();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: _search,
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white),
+                      icon: const Icon(Icons.search, size: 18),
+                      label: const Text('بحث', style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_loading) const LinearProgressIndicator(color: Color(0xFFFBBF24)),
+          Expanded(
+            child: _empResults.isEmpty
+                ? const Center(child: Text('لا توجد نتائج مطابقة في كشف الموظفين.', style: TextStyle(color: Colors.white60)))
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    itemCount: _empResults.length,
+                    itemBuilder: (_, i) {
+                      final emp = _empResults[i];
+                      final uid = (emp['id_num'] ?? emp['lidno'] ?? '').toString().trim();
+                      final name = (emp['full_name'] ?? '-').toString();
+                      final addr = <dynamic>[emp['governorate'], emp['city'], emp['address_detail']]
+                          .map((e) => (e ?? '').toString().trim())
+                          .where((s) => s.isNotEmpty)
+                          .join(' - ');
+                      return Card(
+                        color: const Color(0xFF0F172A),
+                        margin: const EdgeInsets.only(bottom: 6),
+                        child: ListTile(
+                          dense: true,
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFD97706),
+                            child: Icon(Icons.work, color: Colors.white, size: 18),
+                          ),
+                          title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          subtitle: Text('هوية: $uid | الصفة: موظف${addr.isNotEmpty ? '\n$addr' : ''}', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                          trailing: IconButton(
+                            tooltip: 'مشاركة بيانات الموظف',
+                            icon: const Icon(Icons.share, color: Color(0xFF22C55E), size: 18),
+                            onPressed: () {
+                              Share.share('بيانات موظف:\nالاسم: $name\nرقم الهوية: $uid\nالصفة: موظف\nالعنوان: $addr');
+                            },
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            widget.onSelectEmployee(uid);
+                          },
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
       ),
     );
   }
