@@ -129,9 +129,10 @@ jobs:
         run: |
           BUILD_NUM=${{ github.run_number }}
           echo "Building Version: 1.0.${BUILD_NUM}+${BUILD_NUM}"
+          cp -f proguard-rules.pro android/app/proguard-rules.pro || true
           flutter pub get
           dart run flutter_launcher_icons
-          flutter build apk --release --build-name="1.0.${BUILD_NUM}" --build-number="${BUILD_NUM}"
+          flutter build apk --release --no-shrink --build-name="1.0.${BUILD_NUM}" --build-number="${BUILD_NUM}"
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
