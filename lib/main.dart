@@ -16,6 +16,8 @@ import 'package:sqflite/sqflite.dart';
 import 'dialogs.dart';
 import 'face_service.dart';
 import 'security_and_db.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'package:flutter_tesseract_ocr/flutter_tesseract_ocr.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -3293,6 +3295,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               if (val == 'speed') _optimizeDatabase();
                               if (val == 'enc') _toggleDatabaseEncryption();
                               if (val == 'mob') _importMobileDirectoryFile();
+                              if (val == 'ocr') {
+                                showDialog(
+                                  context: context,
+                                  builder: (_) => _OcrReaderDialog(
+                                    onSendIdsToSearch: (List<String> ids) {
+                                      _batchCtrl.text = ids.join('\n');
+                                      _executeBatchSearch();
+                                    },
+                                  ),
+                                );
+                              }
+                              
                             },
                             itemBuilder: (_) => <PopupMenuEntry<String>>[
                               const PopupMenuItem<String>(
@@ -3356,6 +3370,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   ),
                                 ),
                               ],
+                              const PopupMenuDivider(),
+                              const PopupMenuItem<String>(
+                                value: 'ocr',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(Icons.document_scanner, color: Color(0xFF38BDF8), size: 18),
+                                    SizedBox(width: 8),
+                                    Text('قراءة نص من صورة (OCR)'),
+                                  ],
+                                ),
+                              ),
+                              
                             ],
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
@@ -4054,6 +4080,240 @@ class _EmployeeSearchDialogState extends State<_EmployeeSearchDialog> {
                       );
                     },
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+class _OcrReaderDialog extends StatefulWidget {
+  final void Function(List<String> extractedIds)? onSendIdsToSearch;
+
+  const _OcrReaderDialog({this.onSendIdsToSearch});
+
+  @override
+  State<_OcrReaderDialog> createState() => _OcrReaderDialogState();
+}
+
+class _OcrReaderDialogState extends State<_OcrReaderDialog> {
+  final TextEditingController _textCtrl = TextEditingController();
+  File? _imageFile;
+  bool _processing = false;
+  String _langMode = 'ara+eng';
+
+  Future<void> _pickAndRead(ImageSource source) async {
+    try {
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(source: source, imageQuality: 95);
+      if (picked == null) return;
+
+      setState(() {
+        _imageFile = File(picked.path);
+        _processing = true;
+        _textCtrl.text = '';
+      });
+
+      final buffer = StringBuffer();
+
+      try {
+        final tessText = await FlutterTesseractOcr.extractText(
+          picked.path,
+          language: _langMode,
+          args: <String, String>{
+            'psm': '6',
+            'preserve_interword_spaces': '1',
+          },
+        );
+        if (tessText.trim().isNotEmpty) {
+          buffer.writeln(tessText.trim());
+        }
+      } catch (_) {}
+
+      if (buffer.isEmpty) {
+        try {
+          final inputImage = InputImage.fromFilePath(picked.path);
+          final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+          final recognized = await recognizer.processImage(inputImage);
+          await recognizer.close();
+          if (recognized.text.trim().isNotEmpty) {
+            buffer.writeln(recognized.text.trim());
+          }
+        } catch (_) {}
+      }
+
+      if (mounted) {
+        setState(() {
+          _textCtrl.text = buffer.isEmpty
+              ? 'لم يتم العثور على نص واضح في الصورة. تأكد من وضوح الإضاءة والخط.'
+              : buffer.toString().trim();
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.redAccent, content: Text('خطأ أثناء قراءة الصورة: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _processing = false);
+    }
+  }
+
+  List<String> _extractIdsFromText() {
+    final matches = RegExp(r'\b\d{8,10}\b').allMatches(_textCtrl.text);
+    final ids = <String>{};
+    for (final m in matches) {
+      final val = m.group(0) ?? '';
+      if (val.isNotEmpty) ids.add(val);
+    }
+    return ids.toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final foundIds = _extractIdsFromText();
+
+    return Dialog(
+      backgroundColor: const Color(0xFF1E293B),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: const BoxDecoration(
+              color: Color(0xFF0F172A),
+              borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+            ),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.document_scanner, color: Color(0xFF38BDF8)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('قراءة وتحويل الصورة إلى نص (OCR)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                ),
+                IconButton(icon: const Icon(Icons.close, color: Colors.white70), onPressed: () => Navigator.pop(context)),
+              ],
+            ),
+          ),
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _processing ? null : () => _pickAndRead(ImageSource.gallery),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 11)),
+                          icon: const Icon(Icons.photo_library, size: 18),
+                          label: const Text('من المعرض', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _processing ? null : () => _pickAndRead(ImageSource.camera),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7C3AED), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 11)),
+                          icon: const Icon(Icons.camera_alt, size: 18),
+                          label: const Text('تصوير بالكاميرا', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _langMode,
+                    decoration: const InputDecoration(
+                      labelText: 'لغة القراءة والتعرف',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const <DropdownMenuItem<String>>[
+                      DropdownMenuItem<String>(value: 'ara+eng', child: Text('العربية + الإنجليزية (شامل)', style: TextStyle(fontSize: 12.5))),
+                      DropdownMenuItem<String>(value: 'ara', child: Text('اللغة العربية فقط', style: TextStyle(fontSize: 12.5))),
+                      DropdownMenuItem<String>(value: 'eng', child: Text('اللغة الإنجليزية / أرقام', style: TextStyle(fontSize: 12.5))),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _langMode = v);
+                    },
+                  ),
+                  if (_imageFile != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(_imageFile!, height: 130, width: double.infinity, fit: BoxFit.cover),
+                    ),
+                  ],
+                  if (_processing) ...<Widget>[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(color: Color(0xFF38BDF8)),
+                    const SizedBox(height: 6),
+                    const Text('جاري قراءة النص من الصورة...', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.amber)),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _textCtrl,
+                    maxLines: 8,
+                    onChanged: (_) => setState(() {}),
+                    style: const TextStyle(fontSize: 14, color: Colors.white, height: 1.5),
+                    decoration: InputDecoration(
+                      labelText: 'النص المستخرج (قابل للتعديل والنسخ)',
+                      alignLabelWithHint: true,
+                      filled: true,
+                      fillColor: const Color(0xFF0F172A),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _textCtrl.text.trim().isEmpty
+                              ? null
+                              : () {
+                                  Clipboard.setData(ClipboardData(text: _textCtrl.text.trim()));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم نسخ النص المستخرج بنجاح!')),
+                                  );
+                                },
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 11)),
+                          icon: const Icon(Icons.copy, size: 18),
+                          label: const Text('نسخ النص', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: _textCtrl.text.trim().isEmpty
+                              ? null
+                              : () => Share.share(_textCtrl.text.trim()),
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 11)),
+                          icon: const Icon(Icons.share, size: 18),
+                          label: const Text('مشاركة النص', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (foundIds.isNotEmpty && widget.onSendIdsToSearch != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        widget.onSendIdsToSearch!(foundIds);
+                      },
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0D9488), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 11)),
+                      icon: const Icon(Icons.manage_search, size: 20),
+                      label: Text('استعلام عن الأرقام المستخرجة (${foundIds.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ],
       ),
