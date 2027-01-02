@@ -3300,8 +3300,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                   context: context,
                                   builder: (_) => _OcrReaderDialog(
                                     onSendIdsToSearch: (List<String> ids) {
-                                      _batchCtrl.text = ids.join('\n');
-                                      _executeBatchSearch();
+                                      if (ids.isNotEmpty) {
+                                        _idCtrl.text = MobileDirectoryManager.normalizeId(ids.first);
+                                        _executeSearch();
+                                      }
                                     },
                                   ),
                                 );
