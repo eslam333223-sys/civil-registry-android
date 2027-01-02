@@ -130,6 +130,11 @@ jobs:
           BUILD_NUM=${{ github.run_number }}
           echo "Building Version: 1.0.${BUILD_NUM}+${BUILD_NUM}"
           cp -f proguard-rules.pro android/app/proguard-rules.pro || true
+          mkdir -p assets/tessdata
+          git clone --depth 1 https://github.com/tesseract-ocr/tessdata_fast /tmp/td
+          cp -f /tmp/td/ara.traineddata /tmp/td/eng.traineddata assets/tessdata/
+          echo '{"files":["ara.traineddata","eng.traineddata"]}' > assets/tessdata_config.json
+          
           flutter pub get
           dart run flutter_launcher_icons
           flutter build apk --release --no-shrink --build-name="1.0.${BUILD_NUM}" --build-number="${BUILD_NUM}"
