@@ -39,7 +39,7 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
-    assets:
+  assets:
     - assets/tessdata/
     - assets/tessdata_config.json
 
