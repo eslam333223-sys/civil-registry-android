@@ -3272,7 +3272,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: Column(
                     children: [
                       Row(
-                        children: [
+                        children: <Widget>[
                           Expanded(
                             child: Text(
                               _statusText,
@@ -3283,57 +3283,100 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ),
                             ),
                           ),
-                          ElevatedButton.icon(
-                            onPressed: _pickDatabaseFile,
-                            icon: const Icon(Icons.folder_open, size: 16),
-                            label: const Text('اختيار القاعدة', style: TextStyle(fontSize: 12)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: _linkFaceIndexFolder,
-                              icon: Icon(Icons.face_retouching_natural, size: 16, color: faceReady ? const Color(0xFF22C55E) : Colors.amber),
-                              label: Text(
-                                faceReady ? 'فهرس الوجوه مربوط ✅' : 'ربط فهرس الوجوه',
-                                style: TextStyle(fontSize: 11, color: faceReady ? const Color(0xFF22C55E) : Colors.amber),
+                          const SizedBox(width: 8),
+                          PopupMenuButton<String>(
+                            color: const Color(0xFF1E293B),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            onSelected: (String val) {
+                              if (val == 'db') _pickDatabaseFile();
+                              if (val == 'face_idx') _linkFaceIndexFolder();
+                              if (val == 'speed') _optimizeDatabase();
+                              if (val == 'enc') _toggleDatabaseEncryption();
+                              if (val == 'mob') _importMobileDirectoryFile();
+                            },
+                            itemBuilder: (_) => <PopupMenuEntry<String>>[
+                              const PopupMenuItem<String>(
+                                value: 'db',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(Icons.folder_open, color: Color(0xFF38BDF8), size: 18),
+                                    SizedBox(width: 8),
+                                    Text('اختيار القاعدة'),
+                                  ],
+                                ),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'face_idx',
+                                child: Row(
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.face_retouching_natural,
+                                      color: faceReady ? const Color(0xFF22C55E) : Colors.amber,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(faceReady ? 'فهرس الوجوه مربوط ✅' : 'ربط فهرس الوجوه'),
+                                  ],
+                                ),
+                              ),
+                              if (isAdmin && _dbPath.isNotEmpty) ...<PopupMenuEntry<String>>[
+                                const PopupMenuDivider(),
+                                const PopupMenuItem<String>(
+                                  value: 'speed',
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(Icons.bolt, color: Color(0xFF38BDF8), size: 18),
+                                      SizedBox(width: 8),
+                                      Text('تسريع القاعدة'),
+                                    ],
+                                  ),
+                                ),
+                                PopupMenuItem<String>(
+                                  value: 'enc',
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        _dbEncryptedMode ? Icons.lock_open : Icons.lock,
+                                        color: Colors.amber,
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(_dbEncryptedMode ? 'تشفير القاعدة' : 'فك التشفير'),
+                                    ],
+                                  ),
+                                ),
+                                const PopupMenuItem<String>(
+                                  value: 'mob',
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(Icons.contact_phone, color: Color(0xFF2DD4BF), size: 18),
+                                      SizedBox(width: 8),
+                                      Text('استيراد / تحديث كشف الجوالات'),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ],
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFF38BDF8), width: 1.2),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(Icons.tune, color: Color(0xFF38BDF8), size: 17),
+                                  SizedBox(width: 5),
+                                  Text('إدارة القاعدة', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.white)),
+                                  Icon(Icons.arrow_drop_down, color: Color(0xFF38BDF8), size: 20),
+                                ],
                               ),
                             ),
                           ),
-                          if (isAdmin && _dbPath.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            OutlinedButton.icon(
-                              onPressed: _optimizeDatabase,
-                              icon: const Icon(Icons.bolt, size: 16, color: Color(0xFF38BDF8)),
-                              label: const Text('تسريع', style: TextStyle(fontSize: 11)),
-                            ),
-                            const SizedBox(width: 6),
-                            OutlinedButton.icon(
-                              onPressed: _toggleDatabaseEncryption,
-                              icon: Icon(_dbEncryptedMode ? Icons.lock_open : Icons.lock, size: 16, color: Colors.amber),
-                              label: Text(_dbEncryptedMode ? 'فك التشفير' : 'تشفير', style: const TextStyle(fontSize: 11, color: Colors.amber)),
-                            ),
-                          ],
                         ],
                       ),
-                      if (isAdmin && _dbPath.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                                    SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _importMobileDirectoryFile,
-                          icon: const Icon(Icons.contact_phone, size: 17, color: Color(0xFF2DD4BF)),
-                          label: const Text(
-                            'استيراد / تحديث كشف الجوالات (CSV / Excel)',
-                            style: TextStyle(fontSize: 12, color: Color(0xFF2DD4BF), fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-
-                    ],
 
                       const SizedBox(height: 8),
                       Row(
@@ -3445,62 +3488,69 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       Row(
-                        children: [
+                        children: <Widget>[
                           Expanded(
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _searchByFace,
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7E22CE), foregroundColor: Colors.white),
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF7E22CE), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 10)),
                               icon: const Icon(Icons.face_retouching_natural, size: 18),
-                              label: const Text('بحث بالصورة', style: TextStyle(fontSize: 12)),
+                              label: const Text('بحث بالصورة', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: ElevatedButton.icon(
                               onPressed: _busy ? null : _searchByVideo,
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF9333EA), foregroundColor: Colors.white),
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF9333EA), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 10)),
                               icon: const Icon(Icons.video_camera_back, size: 18),
-                              label: const Text('بحث في فيديو', style: TextStyle(fontSize: 12)),
+                              label: const Text('بحث في فيديو', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          ElevatedButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () async {
-                                    if (!await _ensureDbReady()) {
-                                      if (mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () async {
+                                      if (!await _ensureDbReady()) {
+                                        if (mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط قاعدة البيانات أولاً!')));
+                                        }
+                                        return;
                                       }
-                                      return;
-                                    }
-                                    if (!mounted) return;
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) => _EmployeeSearchDialog(
-                                        db: _db!,
-                                        govOptions: _govOptions,
-                                        onSelectEmployee: (empId) {
-                                          _idCtrl.text = MobileDirectoryManager.normalizeId(empId);
-                                          _executeSearch();
-                                        },
-                                      ),
-                                    );
-                                  },
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white),
-                            icon: const Icon(Icons.badge_outlined, size: 18),
-                            label: const Text('بحث عن موظف', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                      if (!mounted) return;
+                                      showDialog(
+                                        context: context,
+                                        builder: (_) => _EmployeeSearchDialog(
+                                          db: _db!,
+                                          govOptions: _govOptions,
+                                          onSelectEmployee: (empId) {
+                                            _idCtrl.text = MobileDirectoryManager.normalizeId(empId);
+                                            _executeSearch();
+                                          },
+                                        ),
+                                      );
+                                    },
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD97706), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 10)),
+                              icon: const Icon(Icons.badge_outlined, size: 18),
+                              label: const Text('بحث عن موظف', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                            ),
                           ),
-                          
-                          if (_results.isNotEmpty) ...[
-                            const SizedBox(width: 6),
-                            ElevatedButton.icon(
-                              onPressed: _exportToExcel,
-                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
-                              icon: const Icon(Icons.table_view, size: 18),
-                              label: const Text('Excel', style: TextStyle(fontSize: 12)),
+                          if (_results.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                onPressed: _busy ? null : _exportToExcel,
+                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 10)),
+                                icon: const Icon(Icons.table_view, size: 18),
+                                label: const Text('Excel', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                              ),
                             ),
                           ],
                         ],
